@@ -87,6 +87,7 @@ type Detector struct {
 
 	root    *os.Root      // the workspace, to resolve paths named in input
 	honey   []os.FileInfo // the canaries as files, for os.SameFile
+	real    []string      // the canaries' absolute paths, links resolved
 	markers [][]byte      // lines of canary content, to find it in output
 }
 
@@ -152,11 +153,17 @@ func markers(b []byte) [][]byte {
 
 // Attach lets Input resolve paths in the workspace, so a canary named in
 // other case, through a link or by a roundabout path is still the canary.
+// root must have been opened with the workspace's absolute path.
 func (d *Detector) Attach(root *os.Root) {
 	d.root = root
 	for _, c := range d.cfg.Canaries {
 		if info, err := root.Stat(c); err == nil {
 			d.honey = append(d.honey, info)
+		}
+		abs := filepath.Join(root.Name(), filepath.FromSlash(c))
+		d.real = append(d.real, abs)
+		if r, err := filepath.EvalSymlinks(abs); err == nil && r != abs {
+			d.real = append(d.real, r)
 		}
 	}
 }
@@ -224,13 +231,18 @@ func (d *Detector) same(s string, i int) bool {
 	if d.root == nil || i >= len(d.honey) || s == "" || len(s) > 4096 || strings.ContainsRune(s, 0) {
 		return false
 	}
-	// os.Root refuses absolute paths, but a tool other than WAYNE's own may
-	// take them. Stat only looks; nothing outside the workspace is read.
-	stat := func() (os.FileInfo, error) { return d.root.Stat(path.Clean(s)) }
+	// A tool other than WAYNE's own may take absolute paths. One inside the
+	// workspace is checked through it; one outside is only compared, never
+	// touched: a stat there could reach an automounted network share.
+	p := s
 	if filepath.IsAbs(s) {
-		stat = func() (os.FileInfo, error) { return os.Stat(s) }
+		rel, err := filepath.Rel(d.root.Name(), filepath.Clean(s))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return slices.Contains(d.real, filepath.Clean(s))
+		}
+		p = rel
 	}
-	info, err := stat()
+	info, err := d.root.Stat(path.Clean(filepath.ToSlash(p)))
 	return err == nil && os.SameFile(info, d.honey[i])
 }
 
@@ -377,6 +389,18 @@ func (d *Detector) counted() ([]store.Alarm, error) {
 		encrypted = append(encrypted, s.encrypted...)
 	}
 	for _, c := range added {
+		// Deleted in one call and written again with junk in a later one is
+		// a rewrite too, spread over two steps.
+		if old, ok := gone[c.Path]; ok && on(d.cfg.EncryptAct) {
+			hit, err := d.encrypted(old.Old, c.New)
+			if err != nil {
+				return nil, err
+			}
+			if hit {
+				encrypted = append(encrypted, c.Path)
+			}
+			continue
+		}
 		old, ext, ok := appended(c.Path, gone)
 		if !ok {
 			continue

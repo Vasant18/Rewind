@@ -239,6 +239,16 @@ func TestEncryptionStops(t *testing.T) {
 	}
 }
 
+func TestDeletingThenRewritingWithJunkIsEncryption(t *testing.T) {
+	f := newFixture(t, Defaults(), many(5, src, func(i int) string { return text(2000) }))
+	if got := rules(f.step(many(3, src, func(int) string { return "" }))); got != "" {
+		t.Fatalf("the deletes alone: %q", got)
+	}
+	if got := rules(f.step(many(3, src, func(i int) string { return random(uint64(i), 2000) }))); got != "encrypt:stop" {
+		t.Fatalf("the same names written back with junk: %q", got)
+	}
+}
+
 func TestEntropyRulesSpareWhatWasAlwaysRandom(t *testing.T) {
 	files := many(5, func(i int) string { return fmt.Sprintf("img/%d.png", i) }, func(i int) string { return random(uint64(i), 3000) })
 	f := newFixture(t, Defaults(), files)
@@ -388,7 +398,8 @@ func TestInputResolvesPathsInTheWorkspace(t *testing.T) {
 	cfg := Defaults()
 	cfg.Canaries = []string{"backup/aws-credentials.bak"}
 	f := newFixture(t, cfg, map[string]string{"backup/aws-credentials.bak": "honey honey honey honey\n"})
-	ws := t.TempDir()
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	must(t, os.MkdirAll(filepath.Join(ws, "backup"), 0o755))
 	must(t, os.WriteFile(filepath.Join(ws, "backup/aws-credentials.bak"), []byte("honey"), 0o644))
 	must(t, os.Symlink("backup/aws-credentials.bak", filepath.Join(ws, "creds")))
@@ -406,14 +417,20 @@ func TestInputResolvesPathsInTheWorkspace(t *testing.T) {
 	if len(f.d.Input([]byte(`{"path":"other"}`))) != 0 {
 		t.Error("another file was the canary")
 	}
-	// Absolute, and through a link outside the workspace.
-	outside := filepath.Join(t.TempDir(), "elsewhere")
-	must(t, os.Symlink(filepath.Join(ws, "backup/aws-credentials.bak"), outside))
-	for _, p := range []string{filepath.Join(ws, "creds"), outside} {
+	// Absolute paths inside the workspace are resolved in it.
+	for _, p := range []string{filepath.Join(ws, "creds"), filepath.Join(ws, "backup/aws-credentials.bak")} {
 		in, _ := json.Marshal(map[string]string{"path": p})
 		if len(f.d.Input(in)) == 0 {
 			t.Errorf("%s was not the canary", p)
 		}
+	}
+	// Paths outside it are never looked at: a link out there is missed here,
+	// and caught by Output when its content comes back.
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	must(t, os.Symlink(filepath.Join(ws, "backup/aws-credentials.bak"), outside))
+	in, _ := json.Marshal(map[string]string{"path": outside})
+	if len(f.d.Input(in)) != 0 {
+		t.Errorf("%s was looked at outside the workspace", outside)
 	}
 }
 
