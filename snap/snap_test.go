@@ -213,7 +213,12 @@ func TestAnEditIsSeenEvenWithItsMtimePutBack(t *testing.T) {
 func TestARecentlyWrittenFileIsReadAgain(t *testing.T) {
 	ws := workspace(t, map[string]string{"old": "2"})
 	age(t, ws)
-	must(t, os.WriteFile(filepath.Join(ws, "fresh"), []byte("1"), 0o644))
+	// A timestamp after the read is as close to it as can be, however
+	// slowly the test runs.
+	fresh := filepath.Join(ws, "fresh")
+	must(t, os.WriteFile(fresh, []byte("1"), 0o644))
+	later := time.Now().Add(time.Hour)
+	must(t, os.Chtimes(fresh, later, later))
 	_, s := setup(t, ws, Options{})
 	snapshot(t, s)
 	if r := snapshot(t, s); r.Read != 1 {

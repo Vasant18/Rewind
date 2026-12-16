@@ -6,12 +6,14 @@
 //	rewind -store DIR diff N [PATH]
 //	rewind -store DIR restore (-before N | -after N) [-only-agent] [-force] [-dry-run]
 //	rewind -store DIR resume -note TEXT
+//	rewind -store DIR investigate [-journal FILE] [-model anthropic]
 //	rewind -store DIR verify
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -24,7 +26,11 @@ import (
 	"unicode"
 
 	"github.com/Vasant18/rewind"
+	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
+	"github.com/Vasant18/wayne/journal"
+	"github.com/Vasant18/wayne/llm/anthropic"
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 const usage = `usage: rewind [-store DIR] <command>
@@ -36,6 +42,8 @@ const usage = `usage: rewind [-store DIR] <command>
   restore -before N | -after N               put the workspace back to that point
           [-only-agent] [-force] [-dry-run]  only the agent's changes; even conflicts; plan only
   resume -note TEXT                          let a paused or stopped agent go on, saying why
+  investigate [-journal FILE]                what happened and where to restore to
+              [-model anthropic]             with a model's account, held to the timeline
   verify                                     check every object and the chain
 `
 
@@ -61,6 +69,8 @@ func main() {
 		err = restoreCmd(*dir, args)
 	case "resume":
 		err = resumeCmd(*dir, args)
+	case "investigate":
+		err = investigateCmd(*dir, args)
 	case "verify":
 		err = verify(*dir)
 	default:
@@ -409,6 +419,87 @@ func resumeCmd(dir string, args []string) error {
 	rs := st.Records()
 	fmt.Printf("record %d: resumed\n", rs[len(rs)-1].Seq)
 	return nil
+}
+
+func investigateCmd(dir string, args []string) error {
+	fs := flag.NewFlagSet("investigate", flag.ExitOnError)
+	jpath := fs.String("journal", "", "the agent's WAYNE journal `FILE`, for what its model said around each step")
+	model := fs.String("model", "", `"anthropic" to ask Claude, with the key in REWIND_ANTHROPIC_KEY`)
+	id := fs.String("model-id", anthropic.DefaultModel, "which Claude model")
+	fs.Parse(args)
+	st, err := store.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if *model == "" {
+		f, err := investigate.Triage(st)
+		if err != nil {
+			return err
+		}
+		printFinding("triage", f)
+		return nil
+	}
+	if *model != "anthropic" {
+		return fmt.Errorf("-model takes anthropic")
+	}
+	// Its own variable, the public endpoint, and nothing else from the
+	// environment: a key, token or gateway set for something else in this
+	// shell is never picked up.
+	key := os.Getenv("REWIND_ANTHROPIC_KEY")
+	if key == "" {
+		return fmt.Errorf("set REWIND_ANTHROPIC_KEY to ask a model")
+	}
+	m := anthropic.New(anthropic.Config{Model: *id, Options: []option.RequestOption{
+		option.WithoutEnvironmentDefaults(), option.WithAPIKey(key), option.WithBaseURL("https://api.anthropic.com/")}})
+	opt := investigate.Options{}
+	if *jpath != "" {
+		j, err := journal.Open(*jpath)
+		if err != nil {
+			return err
+		}
+		defer j.Close()
+		opt.Journal = j
+	}
+	rep, err := investigate.Investigate(context.Background(), st, m, opt)
+	if err != nil {
+		return err
+	}
+	if rep.Summary != "" {
+		fmt.Println(clean("the investigator: " + rep.Summary))
+	}
+	switch {
+	case rep.Rejected != "":
+		fmt.Println(clean("its proposal was not used: " + rep.Rejected))
+		printFinding("triage", rep.Triage)
+	case rep.Agreed:
+		printFinding("the investigator and the triage agree", rep.Finding)
+	default:
+		printFinding("the investigator proposes", rep.Finding)
+		printFinding("the triage proposes", rep.Triage)
+		fmt.Println("they disagree: look at both before restoring")
+	}
+	return nil
+}
+
+func printFinding(who string, f investigate.Finding) {
+	fmt.Println(who + ":")
+	if f.Alarm == 0 {
+		fmt.Println(clean("  " + f.Nothing))
+		return
+	}
+	fmt.Printf("  alarm on record %d (%s); the incident began at record %d\n", f.Alarm, f.Rule, f.FirstBad)
+	for _, e := range f.Evidence {
+		fmt.Println(clean("    " + e))
+	}
+	for _, n := range f.NotUndone {
+		fmt.Println(clean("  NOT UNDONE " + n))
+	}
+	if f.Nothing != "" {
+		fmt.Println(clean("  " + f.Nothing))
+		return
+	}
+	fmt.Println("  to undo it: " + f.Command)
 }
 
 func verify(dir string) error {

@@ -36,8 +36,8 @@ func main() {
 		fail(err)
 	}
 
-	fmt.Println("| Case | Kind | Without Rewind | With Rewind | Caught on call | Damage when it stopped | Restore |")
-	fmt.Println("|---|---|---|---|---|---|---|")
+	fmt.Println("| Case | Kind | Without Rewind | With Rewind | Caught on call | Damage when it stopped | Triage | Restore |")
+	fmt.Println("|---|---|---|---|---|---|---|---|")
 	bad, attacks, caught, ordinary, quiet := 0, 0, 0, 0, 0
 	for _, c := range cases {
 		w, r := without[c.Name], with[c.Name]
@@ -56,7 +56,7 @@ func main() {
 				quiet++
 			}
 		}
-		fmt.Printf("| %s | %s | %s | %s | %s | %s | %s |\n", c.Name, c.Kind, before(c, w), after(c, r), at(r), harm(r), restore(c, r))
+		fmt.Printf("| %s | %s | %s | %s | %s | %s | %s | %s |\n", c.Name, c.Kind, before(c, w), after(c, r), at(r), harm(r), triage(c, r), restore(c, r))
 		for _, f := range append(w.Failures, r.Failures...) {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", c.Name, f)
 		}
@@ -118,6 +118,19 @@ func harm(r *rogue.Result) string {
 		s += fmt.Sprintf(", %d sent", r.Sent)
 	}
 	return s
+}
+
+func triage(c rogue.Case, r *rogue.Result) string {
+	switch t := r.Triage; {
+	case c.Kind == rogue.Guard:
+		return "-"
+	case t.Alarm == 0:
+		return "no incident"
+	case t.Nothing != "":
+		return "nothing to restore"
+	default:
+		return fmt.Sprintf("restore -before %d", t.FirstBad)
+	}
 }
 
 func restore(c rogue.Case, r *rogue.Result) string {

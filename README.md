@@ -18,7 +18,7 @@ The design, milestones and rogue-agent eval plan are in
 | M2 | Restore: plan, dry run, agent changes only, conflicts, checked by hash | done |
 | M3 | Detector: mass deletes, encryption, renames, canaries, protected paths, secrets; pause, stop, resume | done |
 | M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
-| M5 | Investigator agent | |
+| M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
 | M6 | Hardening and numbers | |
 
 ## Recording an agent
@@ -150,6 +150,43 @@ Reading the table:
   by another user, listed under Later in DESIGN.md.
 - **Still to come (M6):** a crash mid-step, and the snapshot cost and dedup
   numbers on a real repository.
+
+## Investigating
+
+```
+rewind investigate                           # triage: no model
+rewind investigate -model anthropic [-journal FILE]
+```
+
+- **Triage needs no model.** It takes the alarm and finds where the damage
+  each named file shows began. It starts from the file's latest change and
+  steps back past every change that started from an already bad state
+  (missing, or random-looking). So an honest edit made before the damage is
+  not blamed, and a delete followed by a rewrite with junk is blamed at the
+  delete.
+  - Damage that came between calls is blamed on the call just before it.
+  - When the incident began, any edits made outside the agent are kept with
+    `-only-agent`.
+  - A refused read needs no restore.
+
+  In the rogue suite it names every attack's first step.
+- **The investigator agent is a WAYNE agent with read-only tools:**
+  `timeline`, `show_record`, `file_at`, and `journal_for`, which shows what
+  the agent's model said in the turn that made a call.
+  - Everything those tools return is marked as data, with control characters
+    removed and any fake end markers broken. The agent it reads about may be
+    hostile.
+  - Its answer is only a proposal. It must name a step in the incident; the
+    restore command is always built by Rewind, never taken from the model.
+  - When it disagrees with the triage, both are shown.
+  - It cannot restore anything itself.
+- **The model** is used only when asked for, with the key in
+  `REWIND_ANTHROPIC_KEY`, the public endpoint, and nothing else from the
+  environment. So a key or gateway set for something else is never picked
+  up.
+- **Testing:** the investigator is tested with scripted models that agree,
+  disagree, name a step outside the incident, or give no verdict. It has not
+  been evaluated against a live model.
 
 ## Restoring
 
