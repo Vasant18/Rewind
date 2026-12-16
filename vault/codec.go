@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/gob"
 	"net/rpc"
+	"time"
 )
 
 // codec is net/rpc's gob codec, taking one call at a time: the next request
@@ -32,18 +33,26 @@ func (c *codec) ReadRequestHeader(r *rpc.Request) error {
 
 func (c *codec) ReadRequestBody(body any) error { return c.dec.Decode(body) }
 
+// WriteResponse answers a call. The call is over, so its budget goes back
+// first; the answer must then be taken up in time, or the connection ends,
+// so a client that never reads cannot leave the vault writing for ever.
 func (c *codec) WriteResponse(r *rpc.Response, body any) error {
 	defer func() { c.turn <- struct{}{} }()
-	defer c.f.release()
-	if err := c.enc.Encode(r); err != nil {
+	c.f.release()
+	c.f.Conn.SetWriteDeadline(time.Now().Add(progress))
+	err := c.enc.Encode(r)
+	if err == nil {
+		err = c.enc.Encode(body)
+	}
+	if err == nil {
+		err = c.w.Flush()
+	}
+	if err != nil {
 		c.f.Conn.Close()
 		return err
 	}
-	if err := c.enc.Encode(body); err != nil {
-		c.f.Conn.Close()
-		return err
-	}
-	return c.w.Flush()
+	c.f.Conn.SetWriteDeadline(time.Time{})
+	return nil
 }
 
 func (c *codec) Close() error { return c.f.Conn.Close() }

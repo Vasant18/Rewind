@@ -84,7 +84,13 @@ type user struct {
 // take waits until n more bytes of messages may be held for this user, or
 // until the deadline, when it gives up.
 func (u *user) take(n int64, deadline time.Time) bool {
-	t := time.AfterFunc(time.Until(deadline), u.cond.Broadcast)
+	// The lock orders the wake-up after the check: without it, the timer
+	// could fire between the check and the wait, and the wait would go on.
+	t := time.AfterFunc(time.Until(deadline), func() {
+		u.mu.Lock()
+		u.cond.Broadcast()
+		u.mu.Unlock()
+	})
 	defer t.Stop()
 	u.mu.Lock()
 	defer u.mu.Unlock()

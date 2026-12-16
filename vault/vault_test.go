@@ -1,7 +1,9 @@
 package vault
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,5 +433,72 @@ func TestAStalledMessageGivesUp(t *testing.T) {
 	defer st.Close()
 	if _, err := st.Put(make([]byte, 1<<20)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A client that asks for something big and never reads the answer does
+// not keep the vault writing.
+func TestAnAnswerNobodyReadsEndsTheConnection(t *testing.T) {
+	defer func(d time.Duration) { progress = d }(progress)
+	progress = 300 * time.Millisecond
+	socket, _ := serve(t)
+	ws := workspace(t)
+	w, err := Open(socket, ws, true)
+	must(t, err)
+	big := make([]byte, 32<<20)
+	for i := range big {
+		big[i] = byte(i)
+	}
+	h, err := w.Put(big)
+	must(t, err)
+	w.Close()
+
+	c, err := net.Dial("unix", socket)
+	must(t, err)
+	defer c.Close()
+	ws, _ = filepath.EvalSymlinks(ws)
+	// Hello for the lease, then a Get for 32 MiB, written by hand: nothing
+	// on this side ever reads, so the answer cannot be written.
+	go c.Write(calls(t, rpcCall{"Vault.Hello", HelloArgs{Workspace: ws, Write: true}}, rpcCall{"Vault.Get", h}))
+	time.Sleep(2 * time.Second)
+	// The vault gave up on that answer and ended the connection, so its
+	// writer lease is free again.
+	w2, err := Open(socket, ws, true)
+	if err != nil {
+		t.Fatalf("the stuck connection still holds the lease: %v", err)
+	}
+	w2.Close()
+}
+
+type rpcCall struct {
+	method string
+	args   any
+}
+
+// calls is a run of net/rpc calls as gob puts them on the wire, to send
+// without a client that would read the answers.
+func calls(t *testing.T, cs ...rpcCall) []byte {
+	var b bytes.Buffer
+	enc := gob.NewEncoder(&b)
+	for i, c := range cs {
+		must(t, enc.Encode(rpc.Request{ServiceMethod: c.method, Seq: uint64(i + 1)}))
+		must(t, enc.Encode(c.args))
+	}
+	return b.Bytes()
+}
+
+// The deadline holds even when it falls between the check and the wait.
+func TestABudgetWaitAlwaysEnds(t *testing.T) {
+	u := &user{}
+	u.cond = sync.NewCond(&u.mu)
+	u.take(maxInFlight, time.Now().Add(time.Minute))
+	for range 200 {
+		start := time.Now()
+		if u.take(1, time.Now().Add(time.Millisecond)) {
+			t.Fatal("took more than the budget")
+		}
+		if time.Since(start) > time.Second {
+			t.Fatalf("a 1 ms wait took %v", time.Since(start))
+		}
 	}
 }
