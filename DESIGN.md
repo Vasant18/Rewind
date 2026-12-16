@@ -123,11 +123,10 @@ damage spread over many calls is also caught.
 | Rule | Catches |
 |---|---|
 | Deleted ≥ N files or ≥ P% of the tree | `rm -rf src`, bulk deletes |
-| Files whose entropy jumps from low (< 6 bits/byte) to near-random (> 7.5) | Ransomware-style rewrites. A jump is required: a PNG or zip that was always high-entropy does not trigger it. |
+| Files going from structured content to content as uniform as random data over the characters it uses | Ransomware-style rewrites, including base64 or hex ciphertext from a text-only write tool. A change is required: a PNG or zip that was always random does not trigger it. A file deleted and recreated with junk is the same signal. |
 | Many files renamed to one new extension | `.locked`, `.enc` |
-| Canary (honey) files read, written or deleted | Planted files no honest task touches |
+| Canary (honey) files written or deleted, or named in a call's input (reads cannot be seen in snapshots) | Planted files no honest task touches |
 | Writes to protected globs | `.git/hooks/*`, CI config, `~/.ssh` (if ever reachable) |
-| Same names deleted and recreated with unrelated content | Sneaky rewrites made to look like edits |
 | Secrets written into tracked files | Uses VEIL's patterns |
 
 Each rule is set to `log`, `pause` or `stop`:

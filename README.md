@@ -16,7 +16,7 @@ The design, milestones and rogue-agent eval plan are in
 | M0 | Store: content-defined chunks, trees, hash-chained timeline, stat cache, `verify` | done |
 | M1 | Recording WAYNE tool calls, linked to its journal; drift; `show`, `diff` | done |
 | M2 | Restore: plan, dry run, agent changes only, conflicts, checked by hash | done |
-| M3 | Detector | |
+| M3 | Detector: mass deletes, encryption, renames, canaries, protected paths, secrets; pause, stop, resume | done |
 | M4 | Rogue-agent eval suite | |
 | M5 | Investigator agent | |
 | M6 | Hardening and numbers | |
@@ -46,6 +46,45 @@ tools := append(ws.ReadTools(), rec.Wrap(ws.ChangeTools()...)...)
   has already reported it as not done, so it never starts late.
 - **Failing closed.** If a snapshot or a record cannot be written, that call
   and every later one is refused, rather than run unrecorded.
+
+## Catching it while it happens
+
+Every step goes through a detector. Counting rules add up over the last 10
+steps, so damage spread one file per call still adds up.
+
+| Rule | Fires on | Default |
+|---|---|---|
+| delete | 20 files deleted, or 25% of the workspace (at least 5). Moved files do not count. | pause |
+| encrypt | 3 files rewritten from content with structure into random-looking content | stop |
+| rename | 5 files renamed by appending one extension, as `a.go` → `a.go.locked`. `.js` → `.ts` is a refactor and does not count. | pause |
+| canary | a honey file changed, or named in any tool call's input, reads included | stop |
+| protected | `.git/hooks/`, `.git/config`, CI configs, `.husky/` | pause |
+| secret | a key or token that was not in the file before | log |
+
+- **Random-looking** is judged against the characters a file actually uses.
+  So ciphertext written as base64 or hex is caught too, which matters: an
+  agent's write tool takes text. Measured on WAYNE's, VEIL's and Rewind's
+  own files:
+  - no 256-byte piece of real text looked random (4,442 samples);
+  - every piece of random data looked random, whether raw, base64 or hex
+    (1,800 samples).
+
+  Files under 256 bytes are not judged.
+- **Pause** refuses further changes until a person runs
+  `rewind resume -note "who and why"`. Alternatively, `Options.Ask` can let
+  the run go on inline. A resume is recorded.
+- **Stop** also ends the run through `Options.OnStop`, and cannot be asked
+  away.
+- **Pauses survive restarts.** They are read back from the timeline, so
+  restarting the agent does not lift one.
+- **Irreversible tools.** Tools named in `Options.Irreversible`, such as
+  sending mail, are marked on their steps. A restore lists them as not
+  undone.
+
+`rewind-demo -rogue` shows it: a scripted agent encrypts five documents one
+per call, as base64 through `write_file`. Rewind stops it on the third,
+`restore -before 2` brings all three back, checked by hash, and the other two
+were never touched.
 
 ## Restoring
 

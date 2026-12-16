@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Vasant18/rewind/detect"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/wayne"
 	"github.com/Vasant18/wayne/llm/scripted"
@@ -42,8 +43,12 @@ func openStore(t *testing.T) *store.Store {
 	return st
 }
 
+// recorder starts a Recorder with the detector off, unless opt sets it.
 func recorder(t *testing.T, ws string, st *store.Store, opt Options) *Recorder {
 	t.Helper()
+	if opt.Detect == nil {
+		opt.Detect = &detect.Config{}
+	}
 	r, err := New(ws, st, opt)
 	must(t, err)
 	t.Cleanup(func() { r.Close() })

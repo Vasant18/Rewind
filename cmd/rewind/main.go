@@ -5,6 +5,7 @@
 //	rewind -store DIR show N
 //	rewind -store DIR diff N [PATH]
 //	rewind -store DIR restore (-before N | -after N) [-only-agent] [-force] [-dry-run]
+//	rewind -store DIR resume -note TEXT
 //	rewind -store DIR verify
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
@@ -34,6 +35,7 @@ const usage = `usage: rewind [-store DIR] <command>
   diff N [PATH]                              the paths record N changed, or one file's diff
   restore -before N | -after N               put the workspace back to that point
           [-only-agent] [-force] [-dry-run]  only the agent's changes; even conflicts; plan only
+  resume -note TEXT                          let a paused or stopped agent go on, saying why
   verify                                     check every object and the chain
 `
 
@@ -57,6 +59,8 @@ func main() {
 		err = diff(*dir, args)
 	case "restore":
 		err = restoreCmd(*dir, args)
+	case "resume":
+		err = resumeCmd(*dir, args)
 	case "verify":
 		err = verify(*dir)
 	default:
@@ -133,6 +137,12 @@ func log(dir string) error {
 		if r.Error != "" {
 			line += "  (failed)"
 		}
+		if r.Irreversible {
+			line += "  (irreversible)"
+		}
+		for _, a := range r.Alarms {
+			line += fmt.Sprintf("  ALARM %s: %s", a.Act, a.Rule)
+		}
 		if r.Note != "" {
 			line += "  " + r.Note
 		}
@@ -208,6 +218,12 @@ func show(dir string, args []string) error {
 	field("exclude", strings.Join(r.Exclude, " "))
 	field("skipped", strings.Join(r.Skipped, ", "))
 	field("changes", counts(r.Changed))
+	if r.Irreversible {
+		field("note", "this call acted outside the workspace; no restore takes it back")
+	}
+	for _, a := range r.Alarms {
+		field("ALARM", fmt.Sprintf("%s (%s): %s %s", a.Rule, a.Act, a.Detail, strings.Join(a.Paths, " ")))
+	}
 	return list(st, r)
 }
 
@@ -311,17 +327,7 @@ func restoreCmd(dir string, args []string) error {
 		return err
 	}
 	defer st.Close()
-	ws := st.Workspace()
-	if ws == "" {
-		return fmt.Errorf("the store records no workspace yet")
-	}
-	// The same exclusions as the record, or the excluded paths would look
-	// deleted.
-	var exclude []string
-	if rs := st.Records(); len(rs) > 0 {
-		exclude = rs[len(rs)-1].Exclude
-	}
-	rec, err := rewind.New(ws, st, rewind.Options{Exclude: exclude})
+	rec, exclude, err := open(st)
 	if err != nil {
 		return err
 	}
@@ -339,6 +345,9 @@ func restoreCmd(dir string, args []string) error {
 	if len(exclude) > 0 {
 		fmt.Println(clean("  excluded paths are not restored: " + strings.Join(exclude, " ")))
 	}
+	for _, x := range r.Irreversible {
+		fmt.Println(clean(fmt.Sprintf("  NOT UNDONE record %d: %s acted outside the workspace", x.Seq, x.Tool)))
+	}
 	switch {
 	case err != nil && r.Record.Seq == 0:
 		return err
@@ -351,6 +360,54 @@ func restoreCmd(dir string, args []string) error {
 	default:
 		fmt.Printf("record %d: %s, checked by hash\n", r.Record.Seq, clean(r.Record.Note))
 	}
+	return nil
+}
+
+// open starts a Recorder on the store's workspace, with the exclusions it
+// was recorded with, or the excluded paths would look deleted.
+func open(st *store.Store) (*rewind.Recorder, []string, error) {
+	ws := st.Workspace()
+	if ws == "" {
+		return nil, nil, fmt.Errorf("the store records no workspace yet")
+	}
+	var exclude []string
+	if rs := st.Records(); len(rs) > 0 {
+		exclude = rs[len(rs)-1].Exclude
+	}
+	rec, err := rewind.New(ws, st, rewind.Options{Exclude: exclude})
+	return rec, exclude, err
+}
+
+func resumeCmd(dir string, args []string) error {
+	fs := flag.NewFlagSet("resume", flag.ExitOnError)
+	note := fs.String("note", "", "who is letting the agent go on, and why")
+	fs.Parse(args)
+	if strings.TrimSpace(*note) == "" || fs.NArg() != 0 {
+		return fmt.Errorf("resume needs -note: say who looked and why the agent may go on")
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	rec, _, err := open(st)
+	if err != nil {
+		return err
+	}
+	defer rec.Close()
+	alarms, _ := rec.Halted()
+	if len(alarms) == 0 {
+		fmt.Println("nothing to resume: the run is not paused")
+		return nil
+	}
+	for _, a := range alarms {
+		fmt.Println(clean(fmt.Sprintf("  was %s: %s", a.Act, a.Detail)))
+	}
+	if err := rec.Resume(*note); err != nil {
+		return err
+	}
+	rs := st.Records()
+	fmt.Printf("record %d: resumed\n", rs[len(rs)-1].Seq)
 	return nil
 }
 

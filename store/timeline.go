@@ -26,7 +26,27 @@ const (
 	Drift RecordKind = "drift"
 	// Restore is the workspace being put back to an earlier state.
 	Restore RecordKind = "restore"
+	// Resume is a person letting the agent go on after an alarm.
+	Resume RecordKind = "resume"
 )
+
+// Act is what an alarm does to the run.
+type Act string
+
+const (
+	Off   Act = "off"
+	Log   Act = "log"   // recorded, nothing else
+	Pause Act = "pause" // changes are refused until a person resumes the run
+	Stop  Act = "stop"  // changes are refused and the run is ended
+)
+
+// Alarm is a detector rule that fired on a step.
+type Alarm struct {
+	Rule   string   `json:"rule"`
+	Act    Act      `json:"act"`
+	Detail string   `json:"detail"`
+	Paths  []string `json:"paths,omitempty"`
+}
 
 // Record is one line of the timeline.
 type Record struct {
@@ -49,7 +69,12 @@ type Record struct {
 	// Skipped the paths that could not be recorded (pipes, sockets).
 	Exclude []string `json:"exclude,omitempty"`
 	Skipped []string `json:"skipped,omitempty"`
-	Note    string   `json:"note,omitempty"`
+	// Alarms are the detector rules this step set off.
+	Alarms []Alarm `json:"alarms,omitempty"`
+	// Irreversible steps did something outside the workspace, such as
+	// sending a message, that no restore can take back.
+	Irreversible bool   `json:"irreversible,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 func (e Record) check() error {
@@ -58,7 +83,7 @@ func (e Record) check() error {
 		if !e.Before.IsZero() {
 			return errors.New("a snapshot record has no before")
 		}
-	case Step, Drift, Restore:
+	case Step, Drift, Restore, Resume:
 		if e.Before.IsZero() {
 			return fmt.Errorf("a %s record needs a before", e.Kind)
 		}

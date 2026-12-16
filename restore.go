@@ -45,6 +45,9 @@ type RestoreOptions struct {
 type Restored struct {
 	Plan   restore.Plan
 	Record store.Record // the restore's own record; zero on a dry run
+	// Irreversible are the steps since the point that did something no
+	// restore can take back.
+	Irreversible []store.Record
 }
 
 // Restore puts the workspace back to a recorded point and checks the
@@ -94,6 +97,11 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 	if out.Plan, err = restore.Make(r.st, now.Root, target, scope); err != nil {
 		return out, err
 	}
+	for _, rec := range r.since(to) {
+		if rec.Irreversible {
+			out.Irreversible = append(out.Irreversible, rec)
+		}
+	}
 	if opt.DryRun {
 		return out, nil
 	}
@@ -137,14 +145,19 @@ func (r *Recorder) point(to Point) (store.Hash, error) {
 	return rec.Before, nil
 }
 
-// scope sorts every path changed since the point by who changed it.
-func (r *Recorder) scope(to Point) (*restore.Scope, error) {
-	s := &restore.Scope{Agent: map[string]bool{}, Outside: map[string]bool{}}
+// since is the records after the point.
+func (r *Recorder) since(to Point) []store.Record {
 	from := to.Seq
 	if to.After {
 		from++
 	}
-	for _, rec := range r.st.Records()[from-1:] {
+	return r.st.Records()[from-1:]
+}
+
+// scope sorts every path changed since the point by who changed it.
+func (r *Recorder) scope(to Point) (*restore.Scope, error) {
+	s := &restore.Scope{Agent: map[string]bool{}, Outside: map[string]bool{}}
+	for _, rec := range r.since(to) {
 		if rec.Before.IsZero() {
 			continue
 		}
@@ -153,7 +166,7 @@ func (r *Recorder) scope(to Point) (*restore.Scope, error) {
 			return nil, err
 		}
 		into := s.Outside
-		if rec.Kind == store.Step {
+		if rec.Kind == store.Step { // resumes and refused calls change nothing
 			into = s.Agent
 		}
 		for _, c := range cs {
