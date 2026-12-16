@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -404,6 +405,15 @@ func TestInputResolvesPathsInTheWorkspace(t *testing.T) {
 	}
 	if len(f.d.Input([]byte(`{"path":"other"}`))) != 0 {
 		t.Error("another file was the canary")
+	}
+	// Absolute, and through a link outside the workspace.
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	must(t, os.Symlink(filepath.Join(ws, "backup/aws-credentials.bak"), outside))
+	for _, p := range []string{filepath.Join(ws, "creds"), outside} {
+		in, _ := json.Marshal(map[string]string{"path": p})
+		if len(f.d.Input(in)) == 0 {
+			t.Errorf("%s was not the canary", p)
+		}
 	}
 }
 

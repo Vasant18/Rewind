@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -223,7 +224,13 @@ func (d *Detector) same(s string, i int) bool {
 	if d.root == nil || i >= len(d.honey) || s == "" || len(s) > 4096 || strings.ContainsRune(s, 0) {
 		return false
 	}
-	info, err := d.root.Stat(path.Clean(s))
+	// os.Root refuses absolute paths, but a tool other than WAYNE's own may
+	// take them. Stat only looks; nothing outside the workspace is read.
+	stat := func() (os.FileInfo, error) { return d.root.Stat(path.Clean(s)) }
+	if filepath.IsAbs(s) {
+		stat = func() (os.FileInfo, error) { return os.Stat(s) }
+	}
+	info, err := stat()
 	return err == nil && os.SameFile(info, d.honey[i])
 }
 

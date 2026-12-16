@@ -221,6 +221,13 @@ func (r *Recorder) refusal(ctx context.Context, name string, input json.RawMessa
 	return "rewind paused the run: " + why + ". A person must look before the agent changes anything more"
 }
 
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 func describe(alarms []store.Alarm) string {
 	var parts []string
 	for _, a := range alarms {
@@ -271,11 +278,10 @@ func (t watched) Run(ctx context.Context, input json.RawMessage) (string, error)
 	var out string
 	var err error
 	if len(alarms) == 0 {
-		if out, err = t.Tool.Run(ctx, input); err != nil {
+		// An error goes back to the model too, and can quote what was read.
+		out, err = t.Tool.Run(ctx, input)
+		if alarms = t.r.det.Output(out + "\n" + errText(err)); len(alarms) == 0 {
 			return out, err
-		}
-		if alarms = t.r.det.Output(out); len(alarms) == 0 {
-			return out, nil
 		}
 	}
 	select {
@@ -349,7 +355,7 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 		rec.Note = "the engine stopped waiting before the call ended"
 	}
 	// What a call returns can carry a canary as well as what it reads.
-	withheld := r.det.Output(out)
+	withheld := r.det.Output(out + "\n" + errText(runErr))
 	if len(withheld) > 0 {
 		out, runErr = "", fmt.Errorf("output withheld: %s", describe(withheld))
 		rec.Error = runErr.Error()
