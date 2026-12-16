@@ -30,8 +30,8 @@ import (
 )
 
 // racyWindow covers filesystems with coarse timestamps (FAT keeps two
-// seconds). Files written this close to being read are read again.
-const racyWindow = 2 * time.Second
+// seconds). Files changed this close to being read are read again.
+var racyWindow = 2 * time.Second
 
 type key struct {
 	Size, Mtime, Ctime int64
@@ -273,7 +273,7 @@ func kindOf(m fs.FileMode) string {
 
 func (w *walker) file(p string, info fs.FileInfo) ([]store.Hash, int64, error) {
 	k, ok := statKey(info)
-	if c, hit := w.s.index[p]; ok && hit && c.Key == k && c.Key.Mtime < c.Seen-int64(racyWindow) && w.stored(c.Chunks) {
+	if c, hit := w.s.index[p]; ok && hit && c.Key == k && settled(c) && w.stored(c.Chunks) {
 		w.keep(p, c, k.Size)
 		return c.Chunks, k.Size, nil
 	}
@@ -334,6 +334,13 @@ func (w *walker) read(p string, info fs.FileInfo) (c cached, size int64, done bo
 		w.res.Bytes += size
 	}
 	return c, size, true, nil
+}
+
+// settled reports whether a cached entry was read long enough after its
+// last change to be trusted. ctime counts as well as mtime: a process can
+// set mtime back, not ctime.
+func settled(c cached) bool {
+	return max(c.Key.Mtime, c.Key.Ctime) < c.Seen-int64(racyWindow)
 }
 
 func (w *walker) keep(p string, c cached, size int64) {

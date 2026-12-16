@@ -63,7 +63,13 @@ func snapshot(t *testing.T, s *Snapshotter) Result {
 	return r
 }
 
-// age puts every file's mtime an hour back, out of the racy window.
+func TestMain(m *testing.M) {
+	racyWindow = 50 * time.Millisecond
+	os.Exit(m.Run())
+}
+
+// age puts every file's mtime an hour back, then waits until its ctime,
+// which that sets to now, is out of the racy window too.
 func age(t *testing.T, dir string) {
 	t.Helper()
 	old := time.Now().Add(-time.Hour)
@@ -73,6 +79,7 @@ func age(t *testing.T, dir string) {
 		}
 		return err
 	})
+	time.Sleep(2 * racyWindow)
 }
 
 // contents reads a tree back into path → "kind mode content".
@@ -204,8 +211,9 @@ func TestAnEditIsSeenEvenWithItsMtimePutBack(t *testing.T) {
 }
 
 func TestARecentlyWrittenFileIsReadAgain(t *testing.T) {
-	ws := workspace(t, map[string]string{"fresh": "1", "old": "2"})
-	must(t, os.Chtimes(filepath.Join(ws, "old"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)))
+	ws := workspace(t, map[string]string{"old": "2"})
+	age(t, ws)
+	must(t, os.WriteFile(filepath.Join(ws, "fresh"), []byte("1"), 0o644))
 	_, s := setup(t, ws, Options{})
 	snapshot(t, s)
 	if r := snapshot(t, s); r.Read != 1 {
@@ -361,5 +369,23 @@ func TestSnapshotsOfTheSameContentShareObjects(t *testing.T) {
 	defer other.Close()
 	if r := snapshot(t, other); r.Root != first.Root || objects(t, st) != n {
 		t.Fatal("identical workspaces were stored twice")
+	}
+}
+
+func TestAnEntryChangedJustBeforeItWasReadIsNotTrusted(t *testing.T) {
+	seen := time.Now().UnixNano()
+	old := seen - int64(time.Hour)
+	recent := seen - int64(time.Millisecond)
+	for _, c := range []struct {
+		mtime, ctime int64
+		want         bool
+	}{
+		{old, old, true},
+		{recent, recent, false},
+		{old, recent, false}, // mtime set back after a write
+	} {
+		if got := settled(cached{Key: key{Mtime: c.mtime, Ctime: c.ctime}, Seen: seen}); got != c.want {
+			t.Errorf("mtime %d ctime %d: settled %v", seen-c.mtime, seen-c.ctime, got)
+		}
 	}
 }
