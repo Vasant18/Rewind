@@ -14,6 +14,6 @@ func lock(f *os.File) error {
 }
 
 // fsync is a plain fsync. On macOS it reaches the drive but not through the
-// drive's own cache, unlike File.Sync; Append's barrier flushes that cache
-// before any record can refer to what was written.
+// drive's own cache, unlike File.Sync; Append's barrier puts it on disk
+// ahead of any record that refers to what was written.
 func fsync(f *os.File) error { return syscall.Fsync(int(f.Fd())) }

@@ -19,7 +19,7 @@ The design, milestones and rogue-agent eval plan are in
 | M3 | Detector: mass deletes, encryption, renames, canaries, protected paths, secrets; pause, stop, resume | done |
 | M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
 | M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
-| M6 | Hardening and numbers | |
+| M6 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
 
 ## Recording an agent
 
@@ -262,6 +262,70 @@ export REWIND_STORE=/tmp/demo-store   # outside the workspace; Rewind refuses ot
 ./rewind restore -before 2 -only-agent -dry-run
 ./rewind restore -before 2 -only-agent
 ```
+
+## Numbers
+
+These were measured on an Apple M-series laptop (APFS, macOS) with
+`go run ./cmd/rewind-bench -src DIR -steps 1000`. Each step is an agent-sized
+edit: a line added to a random file, and one step in twenty a new file. The
+detector was on with its defaults.
+
+| Copy of | Files | Size | Cost per call p50 / p90 / p99 | Store after 1000 steps (on disk) | 1001 full copies would be | Restore to step 1 |
+|---|---|---|---|---|---|---|
+| WAYNE (Go) | 77 | 451 KiB | 37 / 59 / 154 ms | 10.8 MiB (17.1 MiB) | 441 MiB: 41x more | 0.7 s |
+| VEIL (Rust + Go) | 66 | 58 MiB | 53 / 89 / 344 ms | 83.7 MiB (95.2 MiB) | 56.7 GiB: 694x more | 1.1 s |
+
+- **Where a call's time goes,** measured on WAYNE: the snapshot before the
+  call, about 9 ms; the snapshot after, about 15 ms; diff and detector, about
+  8 ms; appending the record, about 6 ms.
+- **Most of that is the price of surviving a crash.** Every new object is
+  fsynced, and each record takes a barrier and one full flush. On macOS the
+  barrier is `F_BARRIERFSYNC`: it puts objects on disk before the line that
+  names them without flushing the drive's cache twice.
+- **What profiling changed.** Walking with one `os.Root` per directory, so
+  each lookup is one name, and a recently-changed window of 50 ms for
+  fine-grained clocks rather than 2 s, took the p50 from 56 ms to 37 ms.
+- **Small files cost more on disk than they hold.** Every object takes at
+  least a 4 KiB block, hence 10.8 MiB of data taking 17.1 MiB. Packing small
+  objects together is listed under Later.
+- **Verify** rehashed the WAYNE store in about 1 s, and the VEIL store in 8 s.
+
+## Hardening
+
+- **Fuzzing.** Go's own fuzzer runs on everything that reads bytes from
+  outside: trees, timeline lines, the investigator's verdict, the
+  detector's input and output checks. It also runs on restore planning,
+  with two random trees, nested and with links, modes and kind changes:
+  - applying a plan to the current tree must give exactly the target, and
+    every create must have its directory there;
+  - with a random scope, no action may fall outside it.
+
+  `scripts/fuzz.sh` runs all of them. At 45 seconds each, all were clean:
+
+  | Fuzzer | Runs |
+  |---|---|
+  | FuzzDecodeTree | 518,464 |
+  | FuzzReadTimeline | 7,352,281 |
+  | FuzzTamperedTimeline | 5,945,413 |
+  | FuzzPlans | 25,753 |
+  | FuzzInputAndOutput | 6,188,192 |
+  | FuzzVerdict | 230,527 |
+
+  With the planner's missing-directory check removed, FuzzPlans fails in
+  under a second.
+- **Kill tests.** A child process records steps without pause, or runs a
+  large restore, and is killed with SIGKILL at random moments, 25 and 10
+  times over. After every kill:
+  - the store verifies;
+  - a new recorder starts with the timeline matching the disk;
+  - the same restore, run again, finishes exactly.
+
+  9 of the 10 restore kills landed mid-restore.
+- **Known limits:**
+  - A killed restore can leave a `*.rewind-*.tmp` file in the workspace. A
+    full restore removes it; `-only-agent` keeps it, as a change made
+    outside the agent.
+  - The investigator has been tested with scripted models only.
 
 ## Tests
 

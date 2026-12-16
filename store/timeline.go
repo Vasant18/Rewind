@@ -214,12 +214,13 @@ func (s *Store) Append(e Record) (Record, Hash, error) {
 			return e, Hash{}, fmt.Errorf("record refers to %s, which is not stored", h)
 		}
 	}
-	// One full sync makes every object written so far durable, so a record
-	// costs two full syncs however many objects came before it.
+	// Every object written so far must be on disk before the line that
+	// names it, so a record costs one barrier and one full sync however
+	// many objects came before it.
 	if err := fail("barrier"); err != nil {
 		return e, Hash{}, err
 	}
-	if err := s.lock.Sync(); err != nil {
+	if err := barrier(s.lock); err != nil {
 		return e, Hash{}, err
 	}
 	return s.tl.append(e)

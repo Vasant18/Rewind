@@ -4,7 +4,7 @@
 // Objects are named by their SHA-256 and never change once written. Each
 // is written to a temp file, fsynced, made read-only and hard-linked into
 // place, which fails rather than replace an existing name. The timeline is
-// written last, after a full sync, so a crash leaves at most a temp file or
+// written last, after a barrier, so a crash leaves at most a temp file or
 // an object nothing refers to, never a timeline record pointing at
 // something missing.
 package store

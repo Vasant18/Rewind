@@ -31,7 +31,12 @@ import (
 
 // racyWindow covers filesystems with coarse timestamps (FAT keeps two
 // seconds). Files changed this close to being read are read again.
-var racyWindow = 2 * time.Second
+// fineWindow is for clocks finer than a second; Linux stamps files with
+// a clock that moves in ticks of a few milliseconds.
+var (
+	racyWindow = 2 * time.Second
+	fineWindow = 50 * time.Millisecond
+)
 
 type key struct {
 	Size, Mtime, Ctime int64
@@ -61,6 +66,7 @@ type Snapshotter struct {
 	opt       Options
 	index     map[string]cached
 	indexPath string
+	present   map[store.Hash]bool // chunks known to be in the store
 }
 
 // Result is what one snapshot recorded.
@@ -104,6 +110,7 @@ func New(dir string, st *store.Store, opt Options) (*Snapshotter, error) {
 	s := &Snapshotter{
 		dir: ws, root: root, st: st, opt: opt,
 		indexPath: filepath.Join(sd, "index", hex.EncodeToString(sum[:8])+".json"),
+		present:   map[store.Hash]bool{},
 	}
 	s.loadIndex()
 	return s, nil
@@ -162,7 +169,7 @@ func (s *Snapshotter) saveIndex() error {
 // workspace changing while it is walked is caught as drift by the next one.
 func (s *Snapshotter) Snapshot() (Result, error) {
 	w := &walker{s: s, next: map[string]cached{}}
-	root, err := w.dir(".")
+	root, err := w.dir(s.root, ".")
 	if err != nil {
 		return w.res, err
 	}
@@ -198,8 +205,11 @@ func (w *walker) excluded(p, name string) bool {
 
 func (w *walker) skip(p, why string) { w.res.Skipped = append(w.res.Skipped, p+" ("+why+")") }
 
-func (w *walker) dir(rel string) (store.Hash, error) {
-	f, err := w.s.root.Open(rel)
+// dir records one directory. r is rooted at it, so every lookup below is
+// one name in one directory: os.Root walks a longer path a component at a
+// time, which costs a system call per level, per file, per snapshot.
+func (w *walker) dir(r *os.Root, rel string) (store.Hash, error) {
+	f, err := r.Open(".")
 	if err != nil {
 		return store.Hash{}, err
 	}
@@ -221,7 +231,7 @@ func (w *walker) dir(rel string) (store.Hash, error) {
 			w.skip(p, "name is not UTF-8")
 			continue
 		}
-		info, err := w.s.root.Lstat(p)
+		info, err := r.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // removed while we walked
 		}
@@ -232,12 +242,18 @@ func (w *walker) dir(rel string) (store.Hash, error) {
 		e := store.Entry{Name: name, Mode: info.Mode().Perm()}
 		switch {
 		case info.IsDir():
-			if e.Tree, err = w.dir(p); err != nil {
+			sub, err := r.OpenRoot(name)
+			if err != nil {
+				return store.Hash{}, err
+			}
+			e.Tree, err = w.dir(sub, p)
+			sub.Close()
+			if err != nil {
 				return store.Hash{}, err
 			}
 			e.Kind = store.Dir
 		case info.Mode()&fs.ModeSymlink != 0:
-			if e.Target, err = w.s.root.Readlink(p); err != nil {
+			if e.Target, err = r.Readlink(name); err != nil {
 				return store.Hash{}, err
 			}
 			if e.Target == "" || !utf8.ValidString(e.Target) {
@@ -246,7 +262,7 @@ func (w *walker) dir(rel string) (store.Hash, error) {
 			}
 			e.Kind = store.Link
 		case info.Mode().IsRegular():
-			if e.Chunks, e.Size, err = w.file(p, info); err != nil {
+			if e.Chunks, e.Size, err = w.file(r, name, p, info); err != nil {
 				return store.Hash{}, err
 			}
 			e.Kind = store.File
@@ -271,18 +287,18 @@ func kindOf(m fs.FileMode) string {
 	return "special file"
 }
 
-func (w *walker) file(p string, info fs.FileInfo) ([]store.Hash, int64, error) {
+func (w *walker) file(r *os.Root, name, p string, info fs.FileInfo) ([]store.Hash, int64, error) {
 	k, ok := statKey(info)
 	if c, hit := w.s.index[p]; ok && hit && c.Key == k && settled(c) && w.stored(c.Chunks) {
 		w.keep(p, c, k.Size)
 		return c.Chunks, k.Size, nil
 	}
 	for range 3 {
-		c, size, done, err := w.read(p, info)
+		c, size, done, err := w.read(r, name, p, info)
 		if err != nil || done {
 			return c.Chunks, size, err
 		}
-		if info, err = w.s.root.Lstat(p); err != nil {
+		if info, err = r.Lstat(name); err != nil {
 			return nil, 0, err
 		}
 		if !info.Mode().IsRegular() {
@@ -294,9 +310,9 @@ func (w *walker) file(p string, info fs.FileInfo) ([]store.Hash, int64, error) {
 
 // read stores the file's content. done is false when the file changed
 // under us: another file put in its place, or a write while we read.
-func (w *walker) read(p string, info fs.FileInfo) (c cached, size int64, done bool, err error) {
+func (w *walker) read(r *os.Root, name, p string, info fs.FileInfo) (c cached, size int64, done bool, err error) {
 	// O_NONBLOCK: a pipe swapped in for the file must not hang the walk.
-	f, err := w.s.root.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return c, 0, false, nil // became a symlink
@@ -338,9 +354,15 @@ func (w *walker) read(p string, info fs.FileInfo) (c cached, size int64, done bo
 
 // settled reports whether a cached entry was read long enough after its
 // last change to be trusted. ctime counts as well as mtime: a process can
-// set mtime back, not ctime.
+// set mtime back, not ctime. ctime also shows the filesystem's clock: with
+// fractions of a second in it, timestamps are fine-grained and a short
+// window will do; with none, they may be whole seconds, or two.
 func settled(c cached) bool {
-	return max(c.Key.Mtime, c.Key.Ctime) < c.Seen-int64(racyWindow)
+	window := racyWindow
+	if c.Key.Ctime%int64(time.Second) != 0 {
+		window = fineWindow
+	}
+	return max(c.Key.Mtime, c.Key.Ctime) < c.Seen-int64(window)
 }
 
 func (w *walker) keep(p string, c cached, size int64) {
@@ -349,11 +371,17 @@ func (w *walker) keep(p string, c cached, size int64) {
 	w.res.Bytes += size
 }
 
+// stored checks the cache's chunks are in the store. Objects are never
+// removed while a Snapshotter runs, so each is looked up once.
 func (w *walker) stored(chunks []store.Hash) bool {
 	for _, h := range chunks {
+		if w.s.present[h] {
+			continue
+		}
 		if !w.s.st.Has(h) {
 			return false
 		}
+		w.s.present[h] = true
 	}
 	return true
 }

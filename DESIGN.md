@@ -248,6 +248,10 @@ It is built like VEIL's attack suite:
 
 ## Later
 
+- **Packing small objects into pack files.** Each object now takes at least
+  a 4 KiB block, which is about 60% overhead on a store of small source
+  files.
+
 - **Encryption at rest:** per-store data key, AES-256-GCM on chunks, the key
   wrapped with hybrid X25519 + ML-KEM-768. This overlaps the planned PQC work
   for VEIL.

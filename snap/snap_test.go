@@ -64,7 +64,7 @@ func snapshot(t *testing.T, s *Snapshotter) Result {
 }
 
 func TestMain(m *testing.M) {
-	racyWindow = 50 * time.Millisecond
+	racyWindow, fineWindow = 50*time.Millisecond, 50*time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -374,6 +374,20 @@ func TestSnapshotsOfTheSameContentShareObjects(t *testing.T) {
 	defer other.Close()
 	if r := snapshot(t, other); r.Root != first.Root || objects(t, st) != n {
 		t.Fatal("identical workspaces were stored twice")
+	}
+}
+
+func TestACoarseClockGetsTheLongWindow(t *testing.T) {
+	defer func(r, f time.Duration) { racyWindow, fineWindow = r, f }(racyWindow, fineWindow)
+	racyWindow, fineWindow = 2*time.Second, 50*time.Millisecond
+	seen := time.Now().Truncate(time.Second).UnixNano()
+	whole := seen - int64(time.Second)    // a ctime in whole seconds
+	fine := seen - int64(time.Second) + 7 // with a fraction
+	if settled(cached{Key: key{Mtime: whole, Ctime: whole}, Seen: seen}) {
+		t.Error("a whole-second ctime one second old was trusted")
+	}
+	if !settled(cached{Key: key{Mtime: fine, Ctime: fine}, Seen: seen}) {
+		t.Error("a fine ctime one second old was not trusted")
 	}
 }
 
