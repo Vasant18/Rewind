@@ -1,0 +1,78 @@
+package vault
+
+import (
+	"fmt"
+	"io"
+	"net"
+)
+
+// frames reads a gob stream and refuses any message longer than max before
+// a byte of it is decoded: gob would otherwise allocate whatever length a
+// client claims. Each gob message is a length, then that many bytes; a
+// length under 128 is one byte, a longer one a byte holding minus the
+// count of big-endian bytes that follow.
+type frames struct {
+	net.Conn
+	max     uint64
+	left    uint64 // bytes of the current message still to pass on
+	pending []byte // the length just read, to pass on before the message
+	err     error
+}
+
+// Read passes the stream on, message by message. A refused message ends
+// the connection: net/rpc answers a bad body and reads on, and the rest of
+// the stream would be read as lengths, out of step.
+func (f *frames) Read(p []byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	if len(f.pending) > 0 {
+		n := copy(p, f.pending)
+		f.pending = f.pending[n:]
+		return n, nil
+	}
+	if f.left == 0 {
+		if err := f.length(); err != nil {
+			f.err = err
+			f.Conn.Close()
+			return 0, err
+		}
+		return f.Read(p)
+	}
+	if uint64(len(p)) > f.left {
+		p = p[:f.left]
+	}
+	n, err := f.Conn.Read(p)
+	f.left -= uint64(n)
+	return n, err
+}
+
+func (f *frames) length() error {
+	var b [1]byte
+	if _, err := io.ReadFull(f.Conn, b[:]); err != nil {
+		return err
+	}
+	f.pending = append(f.pending[:0], b[0])
+	var n uint64
+	if b[0] < 0x80 {
+		n = uint64(b[0])
+	} else {
+		count := int(-int8(b[0]))
+		if count < 1 || count > 8 {
+			return fmt.Errorf("vault: malformed message length")
+		}
+		rest := make([]byte, count)
+		if _, err := io.ReadFull(f.Conn, rest); err != nil {
+			return err
+		}
+		for _, x := range rest {
+			n = n<<8 | uint64(x)
+		}
+		f.pending = append(f.pending, rest...)
+	}
+	if n > f.max {
+		return fmt.Errorf("vault: a message of %d bytes, more than the %d allowed", n, f.max)
+	}
+	f.left = n
+	return nil
+}

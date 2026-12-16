@@ -5,9 +5,16 @@
 // anything. Objects can be added, checked against their names; records
 // can be appended, chained by the vault itself; everything can be read.
 //
+// Each connection is named by the kernel: a store belongs to the user who
+// made it, and no other user can read it or take its lease.
+//
 // One process may write each workspace's store at a time: the recorder
 // takes the lease when it connects, and holds it while connected. Anyone
-// else who connects, a shell the agent runs included, can only read.
+// else of that user who connects, a shell the agent runs included, can
+// only read. A process of the same user that connects first can hold the
+// lease and keep the recorder out; recording then fails closed, the
+// vault's log names the process, and restarting rewindd clears it. Only
+// running the agent's tools as a user of their own would prevent it.
 package vault
 
 import (
@@ -25,16 +32,31 @@ import (
 	"github.com/Vasant18/rewind/store"
 )
 
-// MaxObject bounds one object sent to the vault.
-const MaxObject = 64 << 20
+// MaxObject bounds one object sent to the vault, and maxConns the
+// connections served at once.
+const (
+	MaxObject = 64 << 20
+	maxFrame  = MaxObject + 1<<20 // an object with the call around it
+	maxConns  = 256
+)
+
+// peer is who connected, as the kernel tells it.
+type peer struct {
+	uid uint32
+	pid int32
+}
 
 // Server serves the stores under one root directory.
 type Server struct {
 	root string
 	log  *log.Logger
 
+	// peerOf names who connected; tests stand in for the kernel.
+	peerOf func(net.Conn) (peer, error)
+
 	mu     sync.Mutex
-	stores map[string]*shared // by workspace
+	stores map[string]*shared // by user and workspace
+	conns  chan struct{}
 }
 
 type shared struct {
@@ -56,7 +78,7 @@ func NewServer(root string, logger *log.Logger) (*Server, error) {
 	if logger == nil {
 		logger = log.New(os.Stderr, "rewindd: ", log.LstdFlags)
 	}
-	return &Server{root: root, log: logger, stores: map[string]*shared{}}, nil
+	return &Server{root: root, log: logger, peerOf: peerOf, stores: map[string]*shared{}, conns: make(chan struct{}, maxConns)}, nil
 }
 
 // Serve answers connections on l until it is closed.
@@ -69,19 +91,36 @@ func (s *Server) Serve(l net.Listener) error {
 			}
 			return err
 		}
-		go s.serveConn(c)
+		select {
+		case s.conns <- struct{}{}:
+			go func() {
+				defer func() { <-s.conns }()
+				s.serveConn(c)
+			}()
+		default:
+			s.log.Print("too many connections; refusing one")
+			c.Close()
+		}
 	}
 }
 
 func (s *Server) serveConn(c net.Conn) {
-	v := &Vault{srv: s}
+	// Every store belongs to the user who made it: the kernel says who is
+	// connecting, and nobody it cannot name is served.
+	p, err := s.peerOf(c)
+	if err != nil {
+		s.log.Printf("refused a connection: %v", err)
+		c.Close()
+		return
+	}
+	v := &Vault{srv: s, peer: p}
 	rs := rpc.NewServer()
 	if err := rs.Register(v); err != nil {
 		s.log.Print(err)
 		c.Close()
 		return
 	}
-	rs.ServeConn(c)
+	rs.ServeConn(&frames{Conn: c, max: maxFrame})
 	v.leave()
 }
 
@@ -101,6 +140,8 @@ func (s *Server) Close() error {
 // methods are the whole protocol.
 type Vault struct {
 	srv   *Server
+	peer  peer
+	key   string // the user and the workspace
 	ws    string
 	sh    *shared
 	write bool
@@ -124,9 +165,12 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 	s := v.srv
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sh := s.stores[a.Workspace]
+	// Stores are kept per user: one user can neither read another's record
+	// nor take its lease, whatever path is asked for.
+	key := fmt.Sprintf("%d\x00%s", v.peer.uid, a.Workspace)
+	sh := s.stores[key]
 	if sh == nil {
-		sum := sha256.Sum256([]byte(a.Workspace))
+		sum := sha256.Sum256([]byte(key))
 		st, err := store.Open(filepath.Join(s.root, hex.EncodeToString(sum[:8])))
 		if err != nil {
 			return err
@@ -136,17 +180,17 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 			return err
 		}
 		sh = &shared{st: st}
-		s.stores[a.Workspace] = sh
+		s.stores[key] = sh
 	}
 	if a.Write {
-		if sh.writer != nil {
-			return fmt.Errorf("another process is recording %s", a.Workspace)
+		if w := sh.writer; w != nil {
+			return fmt.Errorf("process %d is recording %s; restart rewindd to clear a lease it should not hold", w.peer.pid, a.Workspace)
 		}
 		sh.writer = v
-		s.log.Printf("writer for %s", a.Workspace)
+		s.log.Printf("writer for %s: uid %d, pid %d", a.Workspace, v.peer.uid, v.peer.pid)
 	}
 	sh.users++
-	v.ws, v.sh, v.write = a.Workspace, sh, a.Write
+	v.key, v.ws, v.sh, v.write = key, a.Workspace, sh, a.Write
 	return nil
 }
 
@@ -160,11 +204,11 @@ func (v *Vault) leave() {
 	defer s.mu.Unlock()
 	if v.sh.writer == v {
 		v.sh.writer = nil
-		s.log.Printf("writer for %s left", v.ws)
+		s.log.Printf("writer for %s left: uid %d, pid %d", v.ws, v.peer.uid, v.peer.pid)
 	}
 	if v.sh.users--; v.sh.users == 0 {
 		v.sh.st.Close()
-		delete(s.stores, v.ws)
+		delete(s.stores, v.key)
 	}
 }
 

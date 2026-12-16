@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,7 +14,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/detect"
@@ -28,8 +31,9 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// serve starts a vault and returns its socket and root.
-func serve(t *testing.T) (socket, root string) {
+// serve starts a vault and returns its socket and root. With who, the vault
+// takes connections to come from whoever it says.
+func serve(t *testing.T, who ...func(net.Conn) (peer, error)) (socket, root string) {
 	t.Helper()
 	root = t.TempDir()
 	must(t, os.Chmod(root, 0o700))
@@ -40,6 +44,9 @@ func serve(t *testing.T) (socket, root string) {
 	socket = filepath.Join(sd, "s")
 	srv, err := NewServer(root, log.New(io.Discard, "", 0))
 	must(t, err)
+	if len(who) > 0 {
+		srv.peerOf = who[0]
+	}
 	l, err := net.Listen("unix", socket)
 	must(t, err)
 	go srv.Serve(l)
@@ -110,7 +117,7 @@ func TestOneWriterPerWorkspace(t *testing.T) {
 	ws := workspace(t)
 	w, err := Open(socket, ws, true)
 	must(t, err)
-	if _, err := Open(socket, ws, true); err == nil || !strings.Contains(err.Error(), "another process is recording") {
+	if _, err := Open(socket, ws, true); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("process %d is recording", os.Getpid())) {
 		t.Fatalf("a second writer: %v", err)
 	}
 	r, err := Open(socket, ws, false)
@@ -219,5 +226,100 @@ func TestTheRecordOutlivesTheVaultProcess(t *testing.T) {
 	defer st2.Close()
 	if n := len(st2.Records()); n != 2 {
 		t.Fatalf("%d records after a restart", n)
+	}
+}
+
+func TestTheKernelNamesWhoConnects(t *testing.T) {
+	sd, err := os.MkdirTemp("/tmp", "rv-")
+	must(t, err)
+	defer os.RemoveAll(sd)
+	l, err := net.Listen("unix", filepath.Join(sd, "s"))
+	must(t, err)
+	defer l.Close()
+	go func() {
+		c, _ := net.Dial("unix", filepath.Join(sd, "s"))
+		time.Sleep(200 * time.Millisecond)
+		c.Close()
+	}()
+	c, err := l.Accept()
+	must(t, err)
+	defer c.Close()
+	p, err := peerOf(c)
+	must(t, err)
+	if p.uid != uint32(os.Getuid()) || p.pid != int32(os.Getpid()) {
+		t.Fatalf("peer %+v, want uid %d pid %d", p, os.Getuid(), os.Getpid())
+	}
+}
+
+// users makes each new connection come from the next user in uids.
+func users(uids ...uint32) func(net.Conn) (peer, error) {
+	var n atomic.Int32
+	return func(net.Conn) (peer, error) {
+		i := int(n.Add(1)) - 1
+		if i >= len(uids) {
+			return peer{}, errors.New("nobody")
+		}
+		return peer{uid: uids[i], pid: 1}, nil
+	}
+}
+
+func TestEachUserHasRecordsOfTheirOwn(t *testing.T) {
+	socket, _ := serve(t, users(1000, 1001, 1001))
+	ws := workspace(t)
+	alice, err := Open(socket, ws, true) // uid 1000
+	must(t, err)
+	defer alice.Close()
+	tree, _ := alice.PutTree(nil)
+	if _, _, err := alice.Append(store.Record{Kind: store.Snapshot, After: tree, Note: "alice's"}); err != nil {
+		t.Fatal(err)
+	}
+	// Another user asking for the same path gets a store of their own: not
+	// alice's records, and not alice's lease.
+	bob, err := Open(socket, ws, true) // uid 1001
+	must(t, err)
+	defer bob.Close()
+	if n := len(bob.Records()); n != 0 {
+		t.Fatalf("another user sees %d of alice's records", n)
+	}
+	bobReads, err := Open(socket, ws, false) // uid 1001 again
+	must(t, err)
+	defer bobReads.Close()
+	if n := len(bobReads.Records()); n != 0 {
+		t.Fatal("another user reads alice's records")
+	}
+}
+
+func TestSomeoneTheKernelCannotNameIsRefused(t *testing.T) {
+	socket, _ := serve(t, users()) // nobody the kernel could name
+	if _, err := Open(socket, workspace(t), false); err == nil {
+		t.Fatal("served a peer nobody could name")
+	}
+}
+
+func TestAnOversizedMessageIsRefusedBeforeItIsRead(t *testing.T) {
+	socket, _ := serve(t)
+	c, err := net.Dial("unix", socket)
+	must(t, err)
+	// A gob length of 2 GiB, and nothing after it.
+	c.Write([]byte{0xFC, 0x7F, 0xFF, 0xFF, 0xFF})
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the vault kept a connection that claimed a 2 GiB message")
+	}
+	c.Close()
+	// It is still serving, and large but allowed objects go through.
+	ws := workspace(t)
+	st, err := Open(socket, ws, true)
+	must(t, err)
+	defer st.Close()
+	big := make([]byte, 10<<20)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	if _, err := st.Put(big); err != nil {
+		t.Fatalf("a 10 MiB object: %v", err)
+	}
+	if _, err := st.Put(make([]byte, maxFrame+1)); err == nil {
+		t.Fatal("an object over the limit was taken")
 	}
 }

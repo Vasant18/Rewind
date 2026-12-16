@@ -175,10 +175,21 @@ In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
   name, a record is numbered and chained by the vault, and a record naming
   something missing is refused. Nothing removes or replaces anything, and a
   test fails if a method is ever added.
+- **Every connection is named by the kernel,** by `SO_PEERCRED` on Linux and
+  `LOCAL_PEERCRED` on macOS. Stores are kept per user, so another user asking
+  for the same workspace path gets a store of their own: never yours to read,
+  never your lease to take. A peer the kernel cannot name is refused.
 - **One writer per workspace.** The recorder takes the lease when it
   connects. A shell the agent runs can connect too, but only to read. That
   includes the stat cache, which lives in the vault: a cache the agent could
   rewrite could make a snapshot skip a changed file.
+  - A process of the same user that connects *first* can hold the lease and
+    keep the recorder out. Recording then fails closed, the error and the
+    vault's log name the process, and restarting rewindd clears it.
+  - Preventing that needs the agent's tools run as a user of their own.
+- **Bounded:** each message's length is checked before it is decoded, so a
+  client cannot make the vault allocate whatever it claims. A refused message
+  ends the connection, and at most 256 connections are served at once.
 - **Tested with two real users.** `scripts/vault-docker.sh` runs the rogue
   suite in a Linux container: rewindd runs as `rewind`, the agents as
   `agent`. The result:
@@ -186,7 +197,9 @@ In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
     is refused and recording goes on;
   - 13 of 13 attacks are caught and undone, and 6 of 6 ordinary tasks stay
     quiet;
-  - `canary-case` does not apply on Linux, which tells case apart.
+  - `canary-case` does not apply on Linux, which tells case apart;
+  - a third user, `mallory`, asking the vault for the agent's workspace, sees
+    none of its records.
 
   The container has no network and needs no admin rights on the host.
 - **Cost:** none measurable. p50 per call was 30 ms through a vault and 31 ms
