@@ -255,9 +255,9 @@ It is built like VEIL's attack suite:
 - **Encryption at rest:** per-store data key, AES-256-GCM on chunks, the key
   wrapped with hybrid X25519 + ML-KEM-768. This overlaps the planned PQC work
   for VEIL.
-- **A store run by its own process and user,** so a compromised agent process
-  cannot reach it at all. Head hashes are shipped to VEIL's control plane as
-  an outside anchor.
+- **Head hashes shipped elsewhere,** such as VEIL's control plane, as an
+  outside anchor for the chain. (A store run by its own process and user is
+  done: the vault and rewindd.)
 - **Compensations:** a tool can register an undo action (for example, delete
   the ticket it created), and restore runs it with approval.
 - **VEIL link:** VEIL's MCP audit records show up in `rewind show`.

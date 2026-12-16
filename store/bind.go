@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const workspaceFile = "workspace"
@@ -13,7 +14,7 @@ const workspaceFile = "workspace"
 // Bind ties the store to one workspace, on first use, and refuses any
 // other afterwards: a timeline with steps from two workspaces could not be
 // restored to either.
-func (s *Store) Bind(workspace string) error {
+func (s *files) Bind(workspace string) error {
 	p := filepath.Join(s.dir, workspaceFile)
 	b, err := os.ReadFile(p)
 	if err == nil {
@@ -36,7 +37,51 @@ func (s *Store) Bind(workspace string) error {
 }
 
 // Workspace is the workspace the store records, or "" before Bind.
-func (s *Store) Workspace() string {
+func (s *files) Workspace() string {
 	b, _ := os.ReadFile(filepath.Join(s.dir, workspaceFile))
 	return string(b)
+}
+
+const indexDir = "index"
+
+// Index is the stat cache saved under key, or nil if there is none.
+func (s *files) Index(key string) ([]byte, error) {
+	if err := indexKey(key); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir, indexDir, key+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// SetIndex saves the stat cache under key, replacing it whole. It is only
+// a cache, so it is renamed into place without a sync: lost, it costs a
+// full read of the workspace, never a missed change.
+func (s *files) SetIndex(key string, b []byte) error {
+	if err := indexKey(key); err != nil {
+		return err
+	}
+	dir := filepath.Join(s.dir, indexDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, key+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(b)
+	if err := errors.Join(werr, tmp.Close()); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, key+".json"))
+}
+
+func indexKey(key string) error {
+	if len(key) == 0 || len(key) > 64 || strings.Trim(key, "0123456789abcdef") != "" {
+		return fmt.Errorf("index key %q: want up to 64 lowercase hex characters", key)
+	}
+	return nil
 }

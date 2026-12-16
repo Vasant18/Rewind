@@ -208,7 +208,7 @@ func parseLine(line []byte) (Record, Hash, error) {
 // Append adds e to the timeline and fsyncs it. Seq and Prev are set here,
 // and Time if it is zero. Every object e names must already be stored: a
 // timeline record is the last thing written, never ahead of its data.
-func (s *Store) Append(e Record) (Record, Hash, error) {
+func (s *files) Append(e Record) (Record, Hash, error) {
 	for _, h := range []Hash{e.Before, e.After, e.Input} {
 		if !h.IsZero() && !s.Has(h) {
 			return e, Hash{}, fmt.Errorf("record refers to %s, which is not stored", h)
@@ -276,7 +276,7 @@ func (t *timeline) append(e Record) (Record, Hash, error) {
 func (t *timeline) close() error { return t.f.Close() }
 
 // Records returns the whole timeline, oldest first.
-func (s *Store) Records() []Record {
+func (s *files) Records() []Record {
 	s.tl.mu.Lock()
 	defer s.tl.mu.Unlock()
 	return slices.Clone(s.tl.records)
@@ -284,7 +284,7 @@ func (s *Store) Records() []Record {
 
 // Head is the hash of the newest record, which vouches for every record
 // before it. It is zero on an empty timeline.
-func (s *Store) Head() Hash {
+func (s *files) Head() Hash {
 	s.tl.mu.Lock()
 	defer s.tl.mu.Unlock()
 	if len(s.tl.hashes) == 0 {

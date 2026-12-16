@@ -13,8 +13,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"math/rand/v2"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime/pprof"
@@ -26,8 +29,11 @@ import (
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/detect"
 	"github.com/Vasant18/rewind/store"
+	"github.com/Vasant18/rewind/vault"
 	"github.com/Vasant18/wayne/tool"
 )
+
+var useVault bool
 
 var skip = []string{".git", "target", "node_modules", "bin", "models", "dist", "build"}
 
@@ -35,6 +41,7 @@ func main() {
 	src := flag.String("src", "", "the repository to copy")
 	steps := flag.Int("steps", 1000, "how many steps to record")
 	prof := flag.String("cpuprofile", "", "write a CPU profile to `FILE`")
+	flag.BoolVar(&useVault, "vault", false, "keep the store in a vault, served in this process")
 	flag.Parse()
 	if *prof != "" {
 		f, err := os.Create(*prof)
@@ -67,7 +74,7 @@ func bench(src string, steps int) error {
 	}
 	fmt.Printf("workspace: %d files, %s (a copy of %s without %s)\n", len(files), size(bytes), src, strings.Join(skip, ", "))
 
-	st, err := store.Open(dir)
+	st, err := open(tmp, dir, ws)
 	if err != nil {
 		return err
 	}
@@ -121,8 +128,8 @@ func bench(src string, steps int) error {
 	fmt.Printf("  p50 %v   p90 %v   p99 %v   max %v\n", pc(0.50), pc(0.90), pc(0.99), took[len(took)-1].Round(10*time.Microsecond))
 
 	objects, apparent := 0, int64(0)
-	filepath.WalkDir(filepath.Join(dir, "objects"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && strings.Contains(p, string(filepath.Separator)+"objects"+string(filepath.Separator)) {
 			objects++
 			info, _ := d.Info()
 			apparent += info.Size()
@@ -135,7 +142,7 @@ func bench(src string, steps int) error {
 		steps+1, size(bytes), size(logical), float64(logical)/float64(apparent), float64(logical)/float64(disk(dir)))
 
 	t := time.Now()
-	rep, err := store.Verify(dir)
+	rep, err := st.Verify()
 	if err != nil || !rep.OK() {
 		return fmt.Errorf("verify: %v %v", err, rep.Problems)
 	}
@@ -148,6 +155,31 @@ func bench(src string, steps int) error {
 	}
 	fmt.Printf("restore to before step 1: %d changes undone in %v, checked by hash\n", len(res.Plan.Actions), time.Since(t).Round(time.Millisecond))
 	return nil
+}
+
+// open is the store in dir, or with -vault a vault serving dir over a
+// socket, so the cost of the round trips shows.
+func open(tmp, dir, ws string) (*store.Store, error) {
+	if !useVault {
+		return store.Open(dir)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, err
+	}
+	srv, err := vault.NewServer(dir, log.New(io.Discard, "", 0))
+	if err != nil {
+		return nil, err
+	}
+	sock, err := os.MkdirTemp("/tmp", "rb-")
+	if err != nil {
+		return nil, err
+	}
+	l, err := net.Listen("unix", filepath.Join(sock, "s"))
+	if err != nil {
+		return nil, err
+	}
+	go srv.Serve(l)
+	return vault.Open(filepath.Join(sock, "s"), ws, true)
 }
 
 func copyTree(src, dst string) ([]string, int64, error) {

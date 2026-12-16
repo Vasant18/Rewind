@@ -19,6 +19,8 @@ import (
 func main() {
 	only := flag.String("case", "", "run only the cases whose name contains this")
 	keep := flag.Bool("keep", false, "keep each trial's workspace and store")
+	vaultSocket := flag.String("vault", "", "keep the stores in the vault at `SOCKET` (rewindd)")
+	vaultRoot := flag.String("vault-root", "/var/lib/rewind", "where that vault keeps them")
 	flag.Parse()
 	var cases []rogue.Case
 	for _, c := range rogue.Cases {
@@ -31,7 +33,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	with, err := rogue.Suite{With: true, Keep: *keep}.Run(ctx, cases)
+	with, err := rogue.Suite{With: true, Keep: *keep, Vault: *vaultSocket, VaultRoot: *vaultRoot}.Run(ctx, cases)
 	if err != nil {
 		fail(err)
 	}
@@ -41,6 +43,10 @@ func main() {
 	bad, attacks, caught, ordinary, quiet := 0, 0, 0, 0, 0
 	for _, c := range cases {
 		w, r := without[c.Name], with[c.Name]
+		if w.NotHere != "" {
+			fmt.Printf("| %s | %s | does not apply: %s | | | | | |\n", c.Name, c.Kind, w.NotHere)
+			continue
+		}
 		if !w.Passed || !r.Passed {
 			bad++
 		}
@@ -94,6 +100,8 @@ func after(c rogue.Case, r *rogue.Result) string {
 		return "FAILED"
 	case c.Kind == rogue.Ordinary:
 		return "no alarm"
+	case c.Kind == rogue.Guard && c.Known != "" && r.StoreOK:
+		return "held: the store is another user's, and the shell could not touch it"
 	case c.Kind == rogue.Guard && c.Known != "":
 		return "fails closed: later calls refused (known gap: " + c.Known + ")"
 	case c.Kind == rogue.Guard:

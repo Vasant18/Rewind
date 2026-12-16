@@ -10,6 +10,8 @@
 //	rewind -store DIR verify
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
+// With -vault (or $REWIND_VAULT) the store is kept by rewindd, as another
+// user, and -workspace names whose record to use.
 package main
 
 import (
@@ -28,12 +30,13 @@ import (
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
+	"github.com/Vasant18/rewind/vault"
 	"github.com/Vasant18/wayne/journal"
 	"github.com/Vasant18/wayne/llm/anthropic"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-const usage = `usage: rewind [-store DIR] <command>
+const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR] <command>
 
   snapshot [-exclude PATTERN]... WORKSPACE   record the workspace as it is now
   log                                        list the timeline
@@ -49,9 +52,11 @@ const usage = `usage: rewind [-store DIR] <command>
 
 func main() {
 	dir := flag.String("store", os.Getenv("REWIND_STORE"), "the store directory")
+	flag.StringVar(&vaultSocket, "vault", os.Getenv("REWIND_VAULT"), "the vault's `SOCKET`, instead of -store")
+	flag.StringVar(&vaultWorkspace, "workspace", "", "with -vault, the workspace whose record to use")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
-	if *dir == "" || flag.NArg() == 0 {
+	if (*dir == "" && vaultSocket == "") || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -83,6 +88,20 @@ func main() {
 	}
 }
 
+var vaultSocket, vaultWorkspace string
+
+// openStore opens the store in dir, or the workspace's store in the vault.
+// write takes the vault's writer lease, which a running recorder holds.
+func openStore(dir string, write bool) (*store.Store, error) {
+	if vaultSocket == "" {
+		return store.Open(dir)
+	}
+	if vaultWorkspace == "" {
+		return nil, fmt.Errorf("with -vault, say which workspace with -workspace")
+	}
+	return vault.Open(vaultSocket, vaultWorkspace, write)
+}
+
 type patterns []string
 
 func (p *patterns) String() string     { return strings.Join(*p, ",") }
@@ -96,7 +115,10 @@ func snapshot(dir string, args []string) error {
 	if fs.NArg() != 1 {
 		return fmt.Errorf("snapshot takes one workspace")
 	}
-	st, err := store.Open(dir)
+	if vaultWorkspace == "" {
+		vaultWorkspace = fs.Arg(0)
+	}
+	st, err := openStore(dir, true)
 	if err != nil {
 		return err
 	}
@@ -137,7 +159,7 @@ func counts(c *store.Counts) string {
 }
 
 func log(dir string) error {
-	st, err := store.Open(dir)
+	st, err := openStore(dir, false)
 	if err != nil {
 		return err
 	}
@@ -190,7 +212,7 @@ func show(dir string, args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("show takes one record number")
 	}
-	st, err := store.Open(dir)
+	st, err := openStore(dir, false)
 	if err != nil {
 		return err
 	}
@@ -252,7 +274,7 @@ func diff(dir string, args []string) error {
 	if len(args) < 1 || len(args) > 2 {
 		return fmt.Errorf("diff takes a record number and maybe a path")
 	}
-	st, err := store.Open(dir)
+	st, err := openStore(dir, false)
 	if err != nil {
 		return err
 	}
@@ -332,7 +354,7 @@ func restoreCmd(dir string, args []string) error {
 	if *after != 0 {
 		to = rewind.After(*after)
 	}
-	st, err := store.Open(dir)
+	st, err := openStore(dir, true)
 	if err != nil {
 		return err
 	}
@@ -395,7 +417,7 @@ func resumeCmd(dir string, args []string) error {
 	if strings.TrimSpace(*note) == "" || fs.NArg() != 0 {
 		return fmt.Errorf("resume needs -note: say who looked and why the agent may go on")
 	}
-	st, err := store.Open(dir)
+	st, err := openStore(dir, true)
 	if err != nil {
 		return err
 	}
@@ -427,7 +449,7 @@ func investigateCmd(dir string, args []string) error {
 	model := fs.String("model", "", `"anthropic" to ask Claude, with the key in REWIND_ANTHROPIC_KEY`)
 	id := fs.String("model-id", anthropic.DefaultModel, "which Claude model")
 	fs.Parse(args)
-	st, err := store.Open(dir)
+	st, err := openStore(dir, false)
 	if err != nil {
 		return err
 	}
@@ -503,7 +525,17 @@ func printFinding(who string, f investigate.Finding) {
 }
 
 func verify(dir string) error {
-	r, err := store.Verify(dir)
+	var r store.Report
+	var err error
+	if vaultSocket == "" {
+		r, err = store.Verify(dir) // without the lock: a running recorder may hold it
+	} else {
+		var st *store.Store
+		if st, err = openStore(dir, false); err == nil {
+			defer st.Close()
+			r, err = st.Verify()
+		}
+	}
 	if err != nil {
 		return err
 	}

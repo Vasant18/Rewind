@@ -60,13 +60,13 @@ type Options struct {
 
 // Snapshotter records one workspace.
 type Snapshotter struct {
-	dir       string
-	root      *os.Root
-	st        *store.Store
-	opt       Options
-	index     map[string]cached
-	indexPath string
-	present   map[store.Hash]bool // chunks known to be in the store
+	dir      string
+	root     *os.Root
+	st       *store.Store
+	opt      Options
+	index    map[string]cached
+	indexKey string
+	present  map[store.Hash]bool // chunks known to be in the store
 }
 
 // Result is what one snapshot recorded.
@@ -87,15 +87,19 @@ func New(dir string, st *store.Store, opt Options) (*Snapshotter, error) {
 	if err != nil {
 		return nil, err
 	}
-	sd, err := resolve(st.Dir())
-	if err != nil {
-		return nil, err
-	}
-	if within(sd, ws) {
-		return nil, fmt.Errorf("the store %s is inside the workspace %s, where the agent could reach it", sd, ws)
-	}
-	if within(ws, sd) {
-		return nil, fmt.Errorf("the workspace %s is inside the store %s", ws, sd)
+	// A store through a vault belongs to another user; one on this machine
+	// must at least be outside the workspace.
+	if local := st.Local(); local != "" {
+		sd, err := resolve(local)
+		if err != nil {
+			return nil, err
+		}
+		if within(sd, ws) {
+			return nil, fmt.Errorf("the store %s is inside the workspace %s, where the agent could reach it", sd, ws)
+		}
+		if within(ws, sd) {
+			return nil, fmt.Errorf("the workspace %s is inside the store %s", ws, sd)
+		}
 	}
 	for _, p := range opt.Exclude {
 		if _, err := path.Match(p, ""); err != nil {
@@ -109,8 +113,8 @@ func New(dir string, st *store.Store, opt Options) (*Snapshotter, error) {
 	sum := sha256.Sum256([]byte(ws))
 	s := &Snapshotter{
 		dir: ws, root: root, st: st, opt: opt,
-		indexPath: filepath.Join(sd, "index", hex.EncodeToString(sum[:8])+".json"),
-		present:   map[store.Hash]bool{},
+		indexKey: hex.EncodeToString(sum[:8]),
+		present:  map[store.Hash]bool{},
 	}
 	s.loadIndex()
 	return s, nil
@@ -140,8 +144,8 @@ func within(p, dir string) bool {
 // is read again, never that a change is missed.
 func (s *Snapshotter) loadIndex() {
 	s.index = map[string]cached{}
-	b, err := os.ReadFile(s.indexPath)
-	if err != nil {
+	b, err := s.st.Index(s.indexKey)
+	if err != nil || b == nil {
 		return
 	}
 	if json.Unmarshal(b, &s.index) != nil {
@@ -154,14 +158,7 @@ func (s *Snapshotter) saveIndex() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.indexPath), 0o700); err != nil {
-		return err
-	}
-	tmp := s.indexPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.indexPath)
+	return s.st.SetIndex(s.indexKey, b)
 }
 
 // Snapshot records the workspace as it is now. Each file's content matches

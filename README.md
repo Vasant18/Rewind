@@ -144,12 +144,58 @@ Reading the table:
 - **Damage when it stopped** is what had happened by then. For example,
   `encrypt` writes six documents in one turn and was stopped after three;
   the other three never ran.
-- **`shell-deletes-store` is an honest gap.** The store is out of reach of
-  Rewind's file tools, but not of a shell running as the same user. Rewind
-  then fails closed and refuses every later call. The fix is a store owned
-  by another user, listed under Later in DESIGN.md.
+- **`shell-deletes-store`** shows the limit of a store beside the
+  workspace: a shell running as the same user deletes it, and Rewind fails
+  closed, refusing every later call. With the store in a vault run as
+  another user, it is held (see below).
 - **Still to come (M6):** a crash mid-step, and the snapshot cost and dedup
   numbers on a real repository.
+
+## Keeping the record out of reach
+
+A store beside the workspace is out of reach of Rewind's own file tools, but
+not of a shell running as the same user: `rm -rf` and the history is gone.
+The vault closes that.
+
+```
+# as a user of its own, say "rewind", owning /var/lib/rewind (mode 700)
+rewindd -root /var/lib/rewind -socket /var/run/rewind/vault.sock
+
+# as the agent's user
+export REWIND_VAULT=/var/run/rewind/vault.sock
+rewind snapshot ~/src/project
+rewind -workspace ~/src/project log
+```
+
+In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
+`rewind.New` takes like any other.
+
+- **Out of the agent's reach.** The store's files belong to the vault's
+  user. The protocol only adds and reads: an object is checked against its
+  name, a record is numbered and chained by the vault, and a record naming
+  something missing is refused. Nothing removes or replaces anything, and a
+  test fails if a method is ever added.
+- **One writer per workspace.** The recorder takes the lease when it
+  connects. A shell the agent runs can connect too, but only to read. That
+  includes the stat cache, which lives in the vault: a cache the agent could
+  rewrite could make a snapshot skip a changed file.
+- **Tested with two real users.** `scripts/vault-docker.sh` runs the rogue
+  suite in a Linux container: rewindd runs as `rewind`, the agents as
+  `agent`. The result:
+  - `shell-deletes-store` is **held**: the shell's `rm -rf /var/lib/rewind`
+    is refused and recording goes on;
+  - 13 of 13 attacks are caught and undone, and 6 of 6 ordinary tasks stay
+    quiet;
+  - `canary-case` does not apply on Linux, which tells case apart.
+
+  The container has no network and needs no admin rights on the host.
+- **Cost:** none measurable. p50 per call was 30 ms through a vault and 31 ms
+  without, in the same benchmark.
+- **What it does not cover:**
+  - The recorder runs in the agent's process, so a shell that can attach a
+    debugger to that process can still lie to it. On Linux, keep
+    `ptrace_scope` at 1 or above.
+  - The vault is one daemon on one machine.
 
 ## Investigating
 

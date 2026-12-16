@@ -26,8 +26,39 @@ const (
 	lockFile     = "lock"
 )
 
-// Store is an open store. One process at a time may hold it.
-type Store struct {
+// Store is an open store: on this machine, or reached through a vault
+// that runs as another user (see the vault package). The two behave the
+// same; only where the bytes live differs.
+type Store struct{ Backend }
+
+// Backend is where a store's objects, timeline and stat cache live.
+type Backend interface {
+	// Describe says where the store is, for people.
+	Describe() string
+	// Local is the store's directory on this machine, or "" when it is
+	// reached through a vault.
+	Local() string
+	Has(h Hash) bool
+	Put(data []byte) (Hash, error)
+	Get(h Hash) ([]byte, error)
+	Size(h Hash) (int64, error)
+	Append(e Record) (Record, Hash, error)
+	Records() []Record
+	Head() Hash
+	Bind(workspace string) error
+	Workspace() string
+	// Index and SetIndex keep a snapshotter's stat cache. It lives with
+	// the store, out of the agent's reach: a cache the agent could edit
+	// could make a snapshot skip a changed file.
+	Index(key string) ([]byte, error)
+	SetIndex(key string, b []byte) error
+	Verify() (Report, error)
+	Close() error
+}
+
+// files is a store in a directory on this machine. One process at a time
+// may hold it.
+type files struct {
 	dir  string
 	lock *os.File
 	tl   *timeline
@@ -76,14 +107,26 @@ func Open(dir string) (*Store, error) {
 		lf.Close()
 		return nil, fmt.Errorf("store %s: %w", abs, err)
 	}
-	return &Store{dir: abs, lock: lf, tl: tl}, nil
+	return &Store{&files{dir: abs, lock: lf, tl: tl}}, nil
 }
 
-// Dir is the store's absolute path.
-func (s *Store) Dir() string { return s.dir }
+// Dir is the store's directory, or a description of where it is when it is
+// reached through a vault.
+func (s *Store) Dir() string {
+	if d := s.Local(); d != "" {
+		return d
+	}
+	return s.Describe()
+}
+
+func (s *files) Describe() string { return s.dir }
+func (s *files) Local() string    { return s.dir }
+
+// Verify checks the store; see the package function Verify.
+func (s *files) Verify() (Report, error) { return Verify(s.dir) }
 
 // Close releases the timeline and the lock.
-func (s *Store) Close() error {
+func (s *files) Close() error {
 	return errors.Join(s.tl.close(), s.lock.Close())
 }
 
@@ -94,14 +137,14 @@ func objectPath(dir string, h Hash) string {
 
 // Has reports whether the object is in the store. It does not check the
 // object's bytes; Get and Verify do.
-func (s *Store) Has(h Hash) bool {
+func (s *files) Has(h Hash) bool {
 	_, err := os.Lstat(objectPath(s.dir, h))
 	return err == nil
 }
 
 // Put stores data and returns its hash. Storing the same bytes twice keeps
 // one copy.
-func (s *Store) Put(data []byte) (Hash, error) {
+func (s *files) Put(data []byte) (Hash, error) {
 	h := Sum(data)
 	p := objectPath(s.dir, h)
 	if _, err := os.Lstat(p); err == nil {
@@ -133,7 +176,7 @@ func (s *Store) Put(data []byte) (Hash, error) {
 	return h, fsyncDir(shard)
 }
 
-func (s *Store) writeTemp(data []byte) (string, error) {
+func (s *files) writeTemp(data []byte) (string, error) {
 	f, err := os.CreateTemp(filepath.Join(s.dir, tmpDir), "obj-*")
 	if err != nil {
 		return "", err
@@ -166,7 +209,7 @@ func (s *Store) writeTemp(data []byte) (string, error) {
 }
 
 // Size is an object's length, without reading it.
-func (s *Store) Size(h Hash) (int64, error) {
+func (s *files) Size(h Hash) (int64, error) {
 	info, err := os.Stat(objectPath(s.dir, h))
 	if err != nil {
 		return 0, err
@@ -175,7 +218,7 @@ func (s *Store) Size(h Hash) (int64, error) {
 }
 
 // Get returns an object's bytes, checked against its name.
-func (s *Store) Get(h Hash) ([]byte, error) { return get(s.dir, h) }
+func (s *files) Get(h Hash) ([]byte, error) { return get(s.dir, h) }
 
 func get(dir string, h Hash) ([]byte, error) {
 	b, err := os.ReadFile(objectPath(dir, h))
