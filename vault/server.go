@@ -45,8 +45,13 @@ const (
 	maxInFlight = 128 << 20 // per user
 )
 
-// helloWithin is how long a new connection has to say hello.
-var helloWithin = 5 * time.Second
+// helloWithin is how long a new connection has to say hello, and
+// progress how long a message may go without a byte arriving, or wait for
+// room in its user's budget.
+var (
+	helloWithin = 5 * time.Second
+	progress    = 30 * time.Second
+)
 
 // peer is who connected, as the kernel tells it.
 type peer struct {
@@ -76,14 +81,21 @@ type user struct {
 	bytes int64 // of messages being read
 }
 
-// take waits until n more bytes of messages may be read for this user.
-func (u *user) take(n int64) {
+// take waits until n more bytes of messages may be held for this user, or
+// until the deadline, when it gives up.
+func (u *user) take(n int64, deadline time.Time) bool {
+	t := time.AfterFunc(time.Until(deadline), u.cond.Broadcast)
+	defer t.Stop()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for u.bytes > 0 && u.bytes+n > maxInFlight {
+		if !time.Now().Before(deadline) {
+			return false
+		}
 		u.cond.Wait()
 	}
 	u.bytes += n
+	return true
 }
 
 func (u *user) give(n int64) {
@@ -168,9 +180,10 @@ func (s *Server) serveConn(c net.Conn) {
 	// A connection that never says hello does not keep its place. A
 	// recorder that has said hello may then sit idle for as long as the
 	// agent thinks, holding its lease.
-	c.SetReadDeadline(time.Now().Add(helloWithin))
-	f := &frames{Conn: c, max: maxFrame, budget: u}
-	rs.ServeConn(f)
+	f := &frames{Conn: c, max: maxFrame, budget: u, until: time.Now().Add(helloWithin)}
+	c.SetReadDeadline(f.until)
+	v.frames = f
+	rs.ServeCodec(newCodec(f))
 	f.release()
 	v.leave()
 }
@@ -217,13 +230,14 @@ func (s *Server) Close() error {
 // Vault is one connection's view of one workspace's store. Its exported
 // methods are the whole protocol.
 type Vault struct {
-	srv   *Server
-	peer  peer
-	conn  net.Conn
-	key   string // the user and the workspace
-	ws    string
-	sh    *shared
-	write bool
+	srv    *Server
+	peer   peer
+	conn   net.Conn
+	frames *frames
+	key    string // the user and the workspace
+	ws     string
+	sh     *shared
+	write  bool
 }
 
 // HelloArgs open a workspace's store.
@@ -270,7 +284,7 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 	}
 	sh.users++
 	v.key, v.ws, v.sh, v.write = key, a.Workspace, sh, a.Write
-	v.conn.SetReadDeadline(time.Time{})
+	v.frames.hello()
 	return nil
 }
 

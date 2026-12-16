@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"time"
 )
 
 // frames reads a gob stream and refuses any message longer than max before
@@ -17,12 +18,22 @@ type frames struct {
 	left    uint64 // bytes of the current message still to pass on
 	pending []byte // the length just read, to pass on before the message
 	err     error
-	budget  *user // whose bytes a message being read counts against
-	held    int64
+	budget  *user     // whose bytes this connection's messages count against
+	held    int64     // held from a message's length until its call is answered
+	until   time.Time // the deadline between messages: hello, then none
 }
 
-// release gives back what the message being read held, when the
-// connection ends part way through it.
+// hello lifts the deadline for saying hello; between messages the
+// connection may now wait for as long as its agent thinks.
+func (f *frames) hello() {
+	f.until = time.Time{}
+	if f.left == 0 {
+		f.Conn.SetReadDeadline(f.until)
+	}
+}
+
+// release gives back what the connection's call held, once it has been
+// answered, or when the connection ends.
 func (f *frames) release() {
 	if f.budget != nil {
 		f.budget.give(f.held)
@@ -53,10 +64,12 @@ func (f *frames) Read(p []byte) (int, error) {
 	if uint64(len(p)) > f.left {
 		p = p[:f.left]
 	}
+	// A message started must keep arriving.
+	f.Conn.SetReadDeadline(time.Now().Add(progress))
 	n, err := f.Conn.Read(p)
 	f.left -= uint64(n)
 	if f.left == 0 {
-		f.release()
+		f.Conn.SetReadDeadline(f.until)
 	}
 	return n, err
 }
@@ -87,11 +100,14 @@ func (f *frames) length() error {
 	if n > f.max {
 		return fmt.Errorf("vault: a message of %d bytes, more than the %d allowed", n, f.max)
 	}
-	// Large messages wait their turn within their user's budget; small
-	// ones are not worth counting.
+	// Large messages wait their turn within their user's budget, and are
+	// counted until their call is answered: the decoded bytes live that
+	// long. Small ones are not worth counting.
 	if f.budget != nil && n >= 64<<10 {
-		f.budget.take(int64(n))
-		f.held = int64(n)
+		if !f.budget.take(int64(n), time.Now().Add(progress)) {
+			return fmt.Errorf("vault: no room for a message of %d bytes within %v", n, progress)
+		}
+		f.held += int64(n)
 	}
 	f.left = n
 	return nil

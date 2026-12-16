@@ -376,9 +376,10 @@ func TestAConnectionThatNeverSaysHelloIsDropped(t *testing.T) {
 func TestAUsersMessagesWaitOnlyOnTheirOwnBudget(t *testing.T) {
 	u := &user{}
 	u.cond = sync.NewCond(&u.mu)
-	u.take(maxInFlight - 10)
+	far := time.Now().Add(time.Minute)
+	u.take(maxInFlight-10, far)
 	done := make(chan bool)
-	go func() { u.take(100); done <- true }()
+	go func() { u.take(100, far); done <- true }()
 	select {
 	case <-done:
 		t.Fatal("went over the budget")
@@ -393,5 +394,42 @@ func TestAUsersMessagesWaitOnlyOnTheirOwnBudget(t *testing.T) {
 	// Another user's budget is untouched by all this.
 	v := &user{}
 	v.cond = sync.NewCond(&v.mu)
-	v.take(maxInFlight)
+	v.take(maxInFlight, far)
+	// A wait that cannot be met gives up at its deadline.
+	if u.take(maxInFlight, time.Now().Add(50*time.Millisecond)) {
+		t.Fatal("took more than the budget")
+	}
+}
+
+// A message that stops arriving does not hold its user's budget, or the
+// connection, for ever.
+func TestAStalledMessageGivesUp(t *testing.T) {
+	defer func(d time.Duration) { progress = d }(progress)
+	progress = 200 * time.Millisecond
+	socket, _ := serve(t)
+	ws, _ := filepath.EvalSymlinks(workspace(t))
+	c, err := net.Dial("unix", socket)
+	must(t, err)
+	defer c.Close()
+	// Hello, then the start of a 1 MiB message and nothing more.
+	cl := rpc.NewClient(c)
+	must(t, cl.Call("Vault.Hello", HelloArgs{Workspace: ws, Write: true}, &struct{}{}))
+	c.Write([]byte{0xFD, 0x10, 0x00, 0x00}) // a gob length of 1 MiB
+	start := time.Now()
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		if _, err := c.Read(make([]byte, 64)); err != nil {
+			break
+		}
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("a stalled message held the connection for %v", d)
+	}
+	// The lease went with it, and the budget is free.
+	st, err := Open(socket, ws, true)
+	must(t, err)
+	defer st.Close()
+	if _, err := st.Put(make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
 }

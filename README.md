@@ -192,10 +192,16 @@ In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
   - 128 MiB of messages being read at once;
   - 5 seconds to say hello. After hello, a recorder may stay idle as long as
     the agent thinks.
+  - Once a message starts, its bytes must keep coming: 30 seconds at most
+    between reads, and 30 seconds at most waiting for room in the budget.
+    After that the connection ends, so a stalled message fails the call
+    rather than hanging it.
 
   Each message's length is checked before it is decoded, so a client cannot
-  make the vault allocate whatever it claims, and a refused message ends the
-  connection.
+  make the vault allocate whatever it claims. A refused message ends the
+  connection. Each connection serves one call at a time, and a message's
+  bytes count against the budget until its call is answered, since the
+  decoded data lives that long.
 - **Tested with two real users.** `scripts/vault-docker.sh` runs the rogue
   suite in a Linux container: rewindd runs as `rewind`, the agents as
   `agent`. The result:
