@@ -17,6 +17,17 @@ type frames struct {
 	left    uint64 // bytes of the current message still to pass on
 	pending []byte // the length just read, to pass on before the message
 	err     error
+	budget  *user // whose bytes a message being read counts against
+	held    int64
+}
+
+// release gives back what the message being read held, when the
+// connection ends part way through it.
+func (f *frames) release() {
+	if f.budget != nil {
+		f.budget.give(f.held)
+	}
+	f.held = 0
 }
 
 // Read passes the stream on, message by message. A refused message ends
@@ -44,6 +55,9 @@ func (f *frames) Read(p []byte) (int, error) {
 	}
 	n, err := f.Conn.Read(p)
 	f.left -= uint64(n)
+	if f.left == 0 {
+		f.release()
+	}
 	return n, err
 }
 
@@ -72,6 +86,12 @@ func (f *frames) length() error {
 	}
 	if n > f.max {
 		return fmt.Errorf("vault: a message of %d bytes, more than the %d allowed", n, f.max)
+	}
+	// Large messages wait their turn within their user's budget; small
+	// ones are not worth counting.
+	if f.budget != nil && n >= 64<<10 {
+		f.budget.take(int64(n))
+		f.held = int64(n)
 	}
 	f.left = n
 	return nil

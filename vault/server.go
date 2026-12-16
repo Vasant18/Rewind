@@ -28,17 +28,25 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/Vasant18/rewind/store"
 )
 
-// MaxObject bounds one object sent to the vault, and maxConns the
-// connections served at once.
+// MaxObject bounds one object sent to the vault. The rest bound what one
+// user can hold of the vault, so no user can crowd out another: their
+// connections, the bytes of their messages being read at once, and the
+// time a connection may take to say hello.
 const (
-	MaxObject = 64 << 20
-	maxFrame  = MaxObject + 1<<20 // an object with the call around it
-	maxConns  = 256
+	MaxObject   = 64 << 20
+	maxFrame    = MaxObject + 1<<20 // an object with the call around it
+	maxConns    = 1024              // in all
+	maxUserConn = 16
+	maxInFlight = 128 << 20 // per user
 )
+
+// helloWithin is how long a new connection has to say hello.
+var helloWithin = 5 * time.Second
 
 // peer is who connected, as the kernel tells it.
 type peer struct {
@@ -56,7 +64,36 @@ type Server struct {
 
 	mu     sync.Mutex
 	stores map[string]*shared // by user and workspace
+	users  map[uint32]*user
 	conns  chan struct{}
+}
+
+// user is what one user holds of the vault.
+type user struct {
+	conns int
+	mu    sync.Mutex
+	cond  *sync.Cond
+	bytes int64 // of messages being read
+}
+
+// take waits until n more bytes of messages may be read for this user.
+func (u *user) take(n int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for u.bytes > 0 && u.bytes+n > maxInFlight {
+		u.cond.Wait()
+	}
+	u.bytes += n
+}
+
+func (u *user) give(n int64) {
+	if n == 0 {
+		return
+	}
+	u.mu.Lock()
+	u.bytes -= n
+	u.mu.Unlock()
+	u.cond.Broadcast()
 }
 
 type shared struct {
@@ -78,7 +115,8 @@ func NewServer(root string, logger *log.Logger) (*Server, error) {
 	if logger == nil {
 		logger = log.New(os.Stderr, "rewindd: ", log.LstdFlags)
 	}
-	return &Server{root: root, log: logger, peerOf: peerOf, stores: map[string]*shared{}, conns: make(chan struct{}, maxConns)}, nil
+	return &Server{root: root, log: logger, peerOf: peerOf, stores: map[string]*shared{},
+		users: map[uint32]*user{}, conns: make(chan struct{}, maxConns)}, nil
 }
 
 // Serve answers connections on l until it is closed.
@@ -113,15 +151,55 @@ func (s *Server) serveConn(c net.Conn) {
 		c.Close()
 		return
 	}
-	v := &Vault{srv: s, peer: p}
+	u, ok := s.join(p.uid)
+	if !ok {
+		s.log.Printf("refused a connection: uid %d already has %d", p.uid, maxUserConn)
+		c.Close()
+		return
+	}
+	defer s.part(p.uid)
+	v := &Vault{srv: s, peer: p, conn: c}
 	rs := rpc.NewServer()
 	if err := rs.Register(v); err != nil {
 		s.log.Print(err)
 		c.Close()
 		return
 	}
-	rs.ServeConn(&frames{Conn: c, max: maxFrame})
+	// A connection that never says hello does not keep its place. A
+	// recorder that has said hello may then sit idle for as long as the
+	// agent thinks, holding its lease.
+	c.SetReadDeadline(time.Now().Add(helloWithin))
+	f := &frames{Conn: c, max: maxFrame, budget: u}
+	rs.ServeConn(f)
+	f.release()
 	v.leave()
+}
+
+// join counts a connection against its user, if there is room.
+func (s *Server) join(uid uint32) (*user, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[uid]
+	if u == nil {
+		u = &user{}
+		u.cond = sync.NewCond(&u.mu)
+		s.users[uid] = u
+	}
+	if u.conns >= maxUserConn {
+		return nil, false
+	}
+	u.conns++
+	return u, true
+}
+
+func (s *Server) part(uid uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.users[uid]; u != nil {
+		if u.conns--; u.conns == 0 {
+			delete(s.users, uid)
+		}
+	}
 }
 
 // Close closes every open store.
@@ -141,6 +219,7 @@ func (s *Server) Close() error {
 type Vault struct {
 	srv   *Server
 	peer  peer
+	conn  net.Conn
 	key   string // the user and the workspace
 	ws    string
 	sh    *shared
@@ -191,6 +270,7 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 	}
 	sh.users++
 	v.key, v.ws, v.sh, v.write = key, a.Workspace, sh, a.Write
+	v.conn.SetReadDeadline(time.Time{})
 	return nil
 }
 

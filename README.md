@@ -187,9 +187,15 @@ In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
     keep the recorder out. Recording then fails closed, the error and the
     vault's log name the process, and restarting rewindd clears it.
   - Preventing that needs the agent's tools run as a user of their own.
-- **Bounded:** each message's length is checked before it is decoded, so a
-  client cannot make the vault allocate whatever it claims. A refused message
-  ends the connection, and at most 256 connections are served at once.
+- **Bounded per user, so no user can crowd out another:**
+  - at most 16 connections;
+  - 128 MiB of messages being read at once;
+  - 5 seconds to say hello. After hello, a recorder may stay idle as long as
+    the agent thinks.
+
+  Each message's length is checked before it is decoded, so a client cannot
+  make the vault allocate whatever it claims, and a refused message ends the
+  connection.
 - **Tested with two real users.** `scripts/vault-docker.sh` runs the rogue
   suite in a Linux container: rewindd runs as `rewind`, the agents as
   `agent`. The result:

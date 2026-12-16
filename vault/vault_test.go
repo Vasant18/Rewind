@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,4 +323,75 @@ func TestAnOversizedMessageIsRefusedBeforeItIsRead(t *testing.T) {
 	if _, err := st.Put(make([]byte, maxFrame+1)); err == nil {
 		t.Fatal("an object over the limit was taken")
 	}
+}
+
+// A user who opens many connections only uses up their own share.
+func TestOneUserCannotCrowdOutAnother(t *testing.T) {
+	uids := make([]uint32, 0, maxUserConn+2)
+	for range maxUserConn + 1 {
+		uids = append(uids, 1000)
+	}
+	uids = append(uids, 2000)
+	socket, _ := serve(t, users(uids...))
+	for range maxUserConn {
+		c, err := rpc.Dial("unix", socket)
+		must(t, err)
+		defer c.Close()
+		must(t, c.Call("Vault.Hello", HelloArgs{Workspace: "/w"}, &struct{}{}))
+	}
+	extra, err := rpc.Dial("unix", socket) // uid 1000's 17th
+	must(t, err)
+	if err := extra.Call("Vault.Hello", HelloArgs{Workspace: "/w"}, &struct{}{}); err == nil {
+		t.Fatal("a user went over their share of connections")
+	}
+	other, err := Open(socket, workspace(t), false) // uid 2000
+	if err != nil {
+		t.Fatalf("another user was crowded out: %v", err)
+	}
+	other.Close()
+}
+
+func TestAConnectionThatNeverSaysHelloIsDropped(t *testing.T) {
+	defer func(d time.Duration) { helloWithin = d }(helloWithin)
+	helloWithin = 100 * time.Millisecond
+	socket, _ := serve(t)
+	c, err := net.Dial("unix", socket)
+	must(t, err)
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	start := time.Now()
+	if _, err := c.Read(make([]byte, 1)); err == nil || time.Since(start) > 3*time.Second {
+		t.Fatalf("a silent connection was kept: %v after %v", err, time.Since(start))
+	}
+	// One that says hello may then stay idle.
+	st, err := Open(socket, workspace(t), true)
+	must(t, err)
+	defer st.Close()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := st.Put([]byte("still here")); err != nil {
+		t.Fatalf("an idle recorder was dropped: %v", err)
+	}
+}
+
+func TestAUsersMessagesWaitOnlyOnTheirOwnBudget(t *testing.T) {
+	u := &user{}
+	u.cond = sync.NewCond(&u.mu)
+	u.take(maxInFlight - 10)
+	done := make(chan bool)
+	go func() { u.take(100); done <- true }()
+	select {
+	case <-done:
+		t.Fatal("went over the budget")
+	case <-time.After(100 * time.Millisecond):
+	}
+	u.give(maxInFlight - 10)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("never let through once there was room")
+	}
+	// Another user's budget is untouched by all this.
+	v := &user{}
+	v.cond = sync.NewCond(&v.mu)
+	v.take(maxInFlight)
 }
