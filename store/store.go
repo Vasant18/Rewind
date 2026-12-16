@@ -165,6 +165,15 @@ func (s *Store) writeTemp(data []byte) (string, error) {
 	return name, nil
 }
 
+// Size is an object's length, without reading it.
+func (s *Store) Size(h Hash) (int64, error) {
+	info, err := os.Stat(objectPath(s.dir, h))
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 // Get returns an object's bytes, checked against its name.
 func (s *Store) Get(h Hash) ([]byte, error) { return get(s.dir, h) }
 

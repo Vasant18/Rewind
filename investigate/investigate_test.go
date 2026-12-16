@@ -247,3 +247,19 @@ func TestToolsMarkWorkspaceContentAsData(t *testing.T) {
 		t.Error("a terminal escape came through")
 	}
 }
+
+func TestAHugeFileIsNotReadWhole(t *testing.T) {
+	f := newFixture(t)
+	f.step(func() { f.write("big.log", strings.Repeat("a line of a big log\n", 400_000)) }) // 8 MB
+	var fileAt tool.Tool
+	for _, tl := range Tools(f.st, nil) {
+		if tl.Info().Name == "file_at" {
+			fileAt = tl
+		}
+	}
+	out, err := fileAt.Run(context.Background(), json.RawMessage(`{"record":2,"path":"big.log","after":true}`))
+	must(t, err)
+	if len(out) > 10<<10 || !strings.Contains(out, "of 8000000 bytes shown") {
+		t.Fatalf("%d bytes back: ...%s", len(out), out[len(out)-120:])
+	}
+}

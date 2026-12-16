@@ -197,8 +197,15 @@ func Tools(st *store.Store, j wayne.Journal) []tool.Tool {
 			var b strings.Builder
 			fmt.Fprintf(&b, "record %d: %s %s call=%s\n", r.Seq, r.Kind, r.Tool, r.CallKey)
 			if !r.Input.IsZero() {
-				if raw, err := st.Get(r.Input); err == nil {
-					fmt.Fprintf(&b, "input: %s\n", clean(string(raw), 2048))
+				// An input is one object, so its size is checked before reading.
+				switch n, err := st.Size(r.Input); {
+				case err != nil:
+				case n > 1<<20:
+					fmt.Fprintf(&b, "input: %d bytes, not shown\n", n)
+				default:
+					if raw, err := st.Get(r.Input); err == nil {
+						fmt.Fprintf(&b, "input: %s\n", clean(string(raw), 2048))
+					}
 				}
 			}
 			if r.Error != "" {
@@ -238,11 +245,27 @@ func Tools(st *store.Store, j wayne.Journal) []tool.Tool {
 			if !ok || e.Kind != store.File {
 				return fmt.Sprintf("no file %q at that point", clean(in.Path, 200)), nil
 			}
+			// Chunks are read only until there is enough to show.
+			const show = 8 << 10
 			var b strings.Builder
-			if _, err := st.Copy(&b, e.Chunks); err != nil {
-				return "", err
+			for _, h := range e.Chunks {
+				if b.Len() > show {
+					break
+				}
+				c, err := st.Get(h)
+				if err != nil {
+					return "", err
+				}
+				b.Write(c)
 			}
-			return data("file "+in.Path, b.String(), 8<<10), nil
+			text := b.String()
+			if int64(len(text)) > show {
+				text = text[:show]
+			}
+			if e.Size > int64(len(text)) {
+				text += fmt.Sprintf("\n[%d of %d bytes shown]", len(text), e.Size)
+			}
+			return data("file "+in.Path, text, show+64), nil
 		}, tool.ReadOnly()),
 	}
 	if j != nil {
