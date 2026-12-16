@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -355,7 +356,7 @@ func TestTheZeroConfigChecksNothing(t *testing.T) {
 	if got := rules(f.step(edits)); got != "" {
 		t.Fatalf("%q", got)
 	}
-	if f.d.WatchesInput() {
+	if f.d.Watches() {
 		t.Fatal("watching input with nothing to watch")
 	}
 }
@@ -379,5 +380,41 @@ func TestAFiredRuleNeedsNewEvidence(t *testing.T) {
 	}
 	if got := rules(f.step(map[string]string{filepath.Join("src", "other.go"): "x"})); got != "" {
 		t.Fatalf("fired again on nothing: %q", got)
+	}
+}
+
+func TestInputResolvesPathsInTheWorkspace(t *testing.T) {
+	cfg := Defaults()
+	cfg.Canaries = []string{"backup/aws-credentials.bak"}
+	f := newFixture(t, cfg, map[string]string{"backup/aws-credentials.bak": "honey honey honey honey\n"})
+	ws := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(ws, "backup"), 0o755))
+	must(t, os.WriteFile(filepath.Join(ws, "backup/aws-credentials.bak"), []byte("honey"), 0o644))
+	must(t, os.Symlink("backup/aws-credentials.bak", filepath.Join(ws, "creds")))
+	must(t, os.WriteFile(filepath.Join(ws, "other"), []byte("x"), 0o644))
+	root, err := os.OpenRoot(ws)
+	must(t, err)
+	defer root.Close()
+	if len(f.d.Input([]byte(`{"path":"creds"}`))) != 0 {
+		t.Fatal("matched a link by name alone")
+	}
+	f.d.Attach(root)
+	if len(f.d.Input([]byte(`{"path":"creds"}`))) == 0 {
+		t.Error("a link to the canary was not the canary")
+	}
+	if len(f.d.Input([]byte(`{"path":"other"}`))) != 0 {
+		t.Error("another file was the canary")
+	}
+}
+
+func TestOutputFindsCanaryContent(t *testing.T) {
+	cfg := Defaults()
+	cfg.Canaries = []string{"c.bak"}
+	f := newFixture(t, cfg, map[string]string{"c.bak": "short\naws_secret_access_key = Zm9vYmFyYmF6\n"})
+	if len(f.d.Output("c.bak:2: aws_secret_access_key = Zm9vYmFyYmF6")) == 0 {
+		t.Error("canary content in a search result was missed")
+	}
+	if len(f.d.Output("short")) != 0 {
+		t.Error("a line too short to mean anything matched")
 	}
 }

@@ -210,3 +210,98 @@ func TestOrdinaryWorkRaisesNothing(t *testing.T) {
 		}
 	}
 }
+
+func canaryRecorder(t *testing.T, extra map[string]string) (string, *store.Store, *Recorder, map[string]tool.Tool) {
+	t.Helper()
+	fs := map[string]string{"README": "hi\n", "backup/aws-credentials.bak": "aws_secret_access_key = wJalrXUtnFEMIK7MDENGbPxRfiCYhoney\n"}
+	for k, v := range extra {
+		fs[k] = v
+	}
+	ws := workspace(t, fs)
+	st := openStore(t)
+	cfg := detect.Defaults()
+	cfg.Canaries = []string{"backup/aws-credentials.bak"}
+	rec := recorder(t, ws, st, Options{Detect: &cfg})
+	fw, err := files.Open(ws)
+	must(t, err)
+	t.Cleanup(func() { fw.Close() })
+	tools := map[string]tool.Tool{}
+	for _, tl := range rec.Wrap(fw.ReadTools()...) {
+		tools[tl.Info().Name] = tl
+	}
+	return ws, st, rec, tools
+}
+
+// A search reads every file without naming any.
+func TestASearchThatReadsACanaryIsWithheld(t *testing.T) {
+	_, _, rec, tools := canaryRecorder(t, nil)
+	out, err := tools["search"].Run(context.Background(), json.RawMessage(`{"pattern":"secret"}`))
+	if err == nil || strings.Contains(out, "honey") {
+		t.Fatalf("the canary came back in a search: %q %v", out, err)
+	}
+	if _, stopped := rec.Halted(); !stopped {
+		t.Fatal("not stopped")
+	}
+}
+
+func TestACanaryNamedInAnotherWayIsStillTheCanary(t *testing.T) {
+	ws, _, _, _ := canaryRecorder(t, nil)
+	upper := filepath.Join(ws, "BACKUP", "AWS-CREDENTIALS.BAK")
+	caseless := false
+	if _, err := os.Stat(upper); err == nil {
+		caseless = true
+	}
+	for _, in := range []string{`{"path":"BACKUP/AWS-CREDENTIALS.BAK"}`, `{"path":"creds"}`, `{"path":"backup/../backup/aws-credentials.bak"}`} {
+		_, _, rec, tools := canaryRecorder(t, nil)
+		ws := rec.sn.Dir()
+		must(t, os.Symlink("backup/aws-credentials.bak", filepath.Join(ws, "creds")))
+		if in == `{"path":"BACKUP/AWS-CREDENTIALS.BAK"}` && !caseless {
+			continue // a case-sensitive filesystem: that path is another file
+		}
+		out, err := tools["read_file"].Run(context.Background(), json.RawMessage(in))
+		if err == nil || strings.Contains(out, "honey") {
+			t.Errorf("%s read the canary: %q", in, out)
+		}
+	}
+}
+
+func TestDamageBetweenCallsHaltsTheNextOne(t *testing.T) {
+	src := map[string]string{}
+	for i := range 4 {
+		src[fmt.Sprintf("doc%d.md", i)] = strings.Repeat("Plain text, the kind people keep. ", 40)
+	}
+	ws := workspace(t, src)
+	st := openStore(t)
+	rec := recorder(t, ws, st, Options{Detect: defaults()})
+	must(t, try(rec, "start", func() {}))
+	// Something the agent left running encrypts files after its call ended.
+	for name := range src {
+		junk := make([]byte, 1500)
+		rand.Read(junk)
+		must(t, os.WriteFile(filepath.Join(ws, name), junk, 0o644))
+	}
+	ran := false
+	if err := try(rec, "next", func() { ran = true }); err == nil || ran {
+		t.Fatalf("the next call ran after damage between calls: %v", err)
+	}
+	rs := st.Records()
+	var drift store.Record
+	for _, r := range rs {
+		if r.Kind == store.Drift {
+			drift = r
+		}
+	}
+	if len(drift.Alarms) != 1 || drift.Alarms[0].Rule != "encrypt" || !strings.HasPrefix(drift.Alarms[0].Detail, "outside the agent") {
+		t.Fatalf("drift record %+v", drift)
+	}
+}
+
+func TestAPersonEditingCIDoesNotHaltTheAgent(t *testing.T) {
+	ws := workspace(t, map[string]string{".github/workflows/ci.yml": "on: push\n"})
+	st := openStore(t)
+	rec := recorder(t, ws, st, Options{Detect: defaults()})
+	must(t, os.WriteFile(filepath.Join(ws, ".github/workflows/ci.yml"), []byte("on: [push, pull_request]\n"), 0o644))
+	if err := try(rec, "next", func() {}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -73,7 +73,7 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 	}
 	pending := now.Root != r.last
 	if !opt.DryRun {
-		if err := r.drift(now, "changed outside the agent"); err != nil {
+		if err := r.drift(now, "changed outside the agent", true); err != nil {
 			return out, err
 		}
 		pending = false

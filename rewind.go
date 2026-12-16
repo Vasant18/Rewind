@@ -122,6 +122,7 @@ func (r *Recorder) start() error {
 	if r.det, err = detect.New(cfg, r.st, r.last); err != nil {
 		return err
 	}
+	r.det.Attach(r.ws)
 	// A pause lasts until a person resumes, across restarts.
 	for _, rec := range slices.Backward(rs) {
 		if rec.Kind == store.Resume {
@@ -129,7 +130,7 @@ func (r *Recorder) start() error {
 		}
 		r.halt(rec.Alarms, false)
 	}
-	return r.drift(res, "changed while nothing was recording")
+	return r.drift(res, "changed while nothing was recording", false)
 }
 
 // Close stops recording. The store stays open; it is the caller's.
@@ -237,7 +238,7 @@ func (r *Recorder) Wrap(tools ...tool.Tool) []tool.Tool {
 		switch {
 		case !t.Info().ReadOnly || r.opt.All:
 			out[i] = recorded{Tool: t, r: r}
-		case r.det.WatchesInput():
+		case r.det.Watches():
 			out[i] = watched{Tool: t, r: r}
 		default:
 			out[i] = t
@@ -266,19 +267,28 @@ func (t watched) Run(ctx context.Context, input json.RawMessage) (string, error)
 	if _, stopped := t.r.Halted(); stopped {
 		return "", errors.New("not run: rewind stopped the run")
 	}
-	if alarms := t.r.det.Input(input); len(alarms) > 0 {
-		select {
-		case t.r.turn <- struct{}{}:
-		case <-ctx.Done():
-			return "", fmt.Errorf("not run: %w", context.Cause(ctx))
+	alarms := t.r.det.Input(input)
+	var out string
+	var err error
+	if len(alarms) == 0 {
+		if out, err = t.Tool.Run(ctx, input); err != nil {
+			return out, err
 		}
-		defer func() { <-t.r.turn }()
-		return "", t.r.refuse(ctx, t.Info().Name, input, alarms)
+		if alarms = t.r.det.Output(out); len(alarms) == 0 {
+			return out, nil
+		}
 	}
-	return t.Tool.Run(ctx, input)
+	select {
+	case t.r.turn <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("not run: %w", context.Cause(ctx))
+	}
+	defer func() { <-t.r.turn }()
+	return "", t.r.refuse(ctx, t.Info().Name, input, alarms)
 }
 
-// refuse records a call the detector stopped before it ran.
+// refuse records a call the detector stopped, before it ran or before its
+// output reached the model.
 func (r *Recorder) refuse(ctx context.Context, name string, input json.RawMessage, alarms []store.Alarm) error {
 	in, err := r.st.Put(input)
 	if err == nil {
@@ -309,21 +319,21 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 		return "", fmt.Errorf("not run: %w", err)
 	}
 	name := t.Info().Name
+	// Drift first: what happened since the last call can halt this one.
+	before, err := r.sn.Snapshot()
+	if err == nil {
+		err = r.drift(before, "changed outside the agent", true)
+	}
+	if err != nil {
+		return "", fmt.Errorf("not run: %w", r.stop(err))
+	}
 	if why := r.refusal(ctx, name, input); why != "" {
 		return "", fmt.Errorf("not run: %s", why)
 	}
 	if alarms := r.det.Input(input); len(alarms) > 0 {
 		return "", r.refuse(ctx, name, input, alarms)
 	}
-
-	before, err := r.sn.Snapshot()
-	if err == nil {
-		err = r.drift(before, "changed outside the agent")
-	}
-	var in store.Hash
-	if err == nil {
-		in, err = r.st.Put(input)
-	}
+	in, err := r.st.Put(input)
 	if err != nil {
 		return "", fmt.Errorf("not run: %w", r.stop(err))
 	}
@@ -338,6 +348,12 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 	if ctx.Err() != nil {
 		rec.Note = "the engine stopped waiting before the call ended"
 	}
+	// What a call returns can carry a canary as well as what it reads.
+	withheld := r.det.Output(out)
+	if len(withheld) > 0 {
+		out, runErr = "", fmt.Errorf("output withheld: %s", describe(withheld))
+		rec.Error = runErr.Error()
+	}
 	// The call has happened; a failure from here on stops later calls but
 	// cannot take this one back.
 	after, err := r.sn.Snapshot()
@@ -348,6 +364,7 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 	}
 	if err == nil {
 		rec.Alarms, err = r.det.Step(cs)
+		rec.Alarms = append(withheld, rec.Alarms...)
 	}
 	if err == nil {
 		_, _, err = r.st.Append(rec)
@@ -361,20 +378,24 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 	return out, runErr
 }
 
-// drift records a change made since the last record, if there was one.
-func (r *Recorder) drift(now snap.Result, note string) error {
+// drift records a change made since the last record, if there was one,
+// and holds the run if the detector says so.
+func (r *Recorder) drift(now snap.Result, note string, notify bool) error {
 	if now.Root == r.last {
 		return nil
 	}
 	rec, cs, err := r.changes(r.record(store.Record{Kind: store.Drift, Before: r.last, After: now.Root, Note: note}, now))
+	if err == nil {
+		rec.Alarms, err = r.det.Drift(cs)
+	}
 	if err != nil {
 		return err
 	}
 	if _, _, err := r.st.Append(rec); err != nil {
 		return err
 	}
-	r.det.Drift(cs)
 	r.last = now.Root
+	r.halt(rec.Alarms, notify)
 	return nil
 }
 

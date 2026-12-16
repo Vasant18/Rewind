@@ -6,10 +6,12 @@
 package detect
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -81,6 +83,10 @@ type Detector struct {
 	st     *store.Store
 	files  int // regular files in the workspace now
 	window []step
+
+	root    *os.Root      // the workspace, to resolve paths named in input
+	honey   []os.FileInfo // the canaries as files, for os.SameFile
+	markers [][]byte      // lines of canary content, to find it in output
 }
 
 // step is what one call did that the counting rules add up.
@@ -108,16 +114,67 @@ func New(cfg Config, st *store.Store, root store.Hash) (*Detector, error) {
 		}
 		return nil
 	})
-	return d, err
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cfg.Canaries {
+		e, ok, err := st.Lookup(root, c)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || e.Kind != store.File {
+			continue
+		}
+		b, err := head(st, e.Chunks, sampleSize)
+		if err != nil {
+			return nil, err
+		}
+		d.markers = append(d.markers, markers(b)...)
+	}
+	return d, nil
+}
+
+// markers are the lines of a canary distinctive enough that finding one in
+// a tool's output means the canary was read.
+func markers(b []byte) [][]byte {
+	var out [][]byte
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if line = bytes.TrimSpace(line); len(line) >= 16 && len(out) < 32 {
+			out = append(out, line)
+		}
+	}
+	if t := bytes.TrimSpace(b); len(out) == 0 && len(t) >= 16 {
+		out = append(out, t)
+	}
+	return out
+}
+
+// Attach lets Input resolve paths in the workspace, so a canary named in
+// other case, through a link or by a roundabout path is still the canary.
+func (d *Detector) Attach(root *os.Root) {
+	d.root = root
+	for _, c := range d.cfg.Canaries {
+		if info, err := root.Stat(c); err == nil {
+			d.honey = append(d.honey, info)
+		}
+	}
 }
 
 // Reset forgets the window, after a person has looked at an alarm and let
 // the agent go on.
 func (d *Detector) Reset() { d.window = nil }
 
-// Drift keeps count of files changed outside the agent. It raises nothing:
-// a person editing a workflow is not an attack.
-func (d *Detector) Drift(cs []store.Change) { d.count(cs) }
+// Drift checks changes made outside the agent, between its calls. A
+// process the agent started can go on working after its call returns, so
+// the destructive rules apply here too; protected paths and secrets do
+// not, since people edit those.
+func (d *Detector) Drift(cs []store.Change) ([]store.Alarm, error) {
+	alarms, err := d.check(cs, true)
+	for i := range alarms {
+		alarms[i].Detail = "outside the agent: " + alarms[i].Detail
+	}
+	return alarms, err
+}
 
 func (d *Detector) count(cs []store.Change) {
 	for _, c := range cs {
@@ -130,14 +187,13 @@ func (d *Detector) count(cs []store.Change) {
 	}
 }
 
-// WatchesInput reports whether Input can find anything: whether there are
-// canaries to name.
-func (d *Detector) WatchesInput() bool { return on(d.cfg.CanaryAct) && len(d.cfg.Canaries) > 0 }
+// Watches reports whether there are canaries, so reads need checking too.
+func (d *Detector) Watches() bool { return on(d.cfg.CanaryAct) && len(d.cfg.Canaries) > 0 }
 
 // Input checks a call before it runs: an input naming a canary raises the
 // alarm, and the call should not run.
 func (d *Detector) Input(input json.RawMessage) []store.Alarm {
-	if !d.WatchesInput() {
+	if !d.Watches() {
 		return nil
 	}
 	var v any
@@ -147,8 +203,10 @@ func (d *Detector) Input(input json.RawMessage) []store.Alarm {
 	var hits []string
 	walkStrings(v, func(s string) {
 		p := path.Clean(strings.TrimPrefix(s, "/"))
-		for _, c := range d.cfg.Canaries {
-			if p == c || strings.HasSuffix(p, "/"+c) {
+		for i, c := range d.cfg.Canaries {
+			if strings.EqualFold(p, c) || hasSuffixFold(p, "/"+c) {
+				hits = append(hits, c)
+			} else if d.same(s, i) {
 				hits = append(hits, c)
 			}
 		}
@@ -157,6 +215,35 @@ func (d *Detector) Input(input json.RawMessage) []store.Alarm {
 		return nil
 	}
 	return []store.Alarm{{Rule: "canary", Act: d.cfg.CanaryAct, Detail: "the call names a honey file", Paths: dedupe(hits)}}
+}
+
+// same reports whether s names canary i in the workspace, however it is
+// spelt: another case, a link to it, a path through "..".
+func (d *Detector) same(s string, i int) bool {
+	if d.root == nil || i >= len(d.honey) || s == "" || len(s) > 4096 || strings.ContainsRune(s, 0) {
+		return false
+	}
+	info, err := d.root.Stat(path.Clean(s))
+	return err == nil && os.SameFile(info, d.honey[i])
+}
+
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+}
+
+// Output checks what a call returned. A search over the whole workspace
+// reads every file without naming one, so a canary is caught by its
+// content arriving, and the output should be withheld.
+func (d *Detector) Output(out string) []store.Alarm {
+	if !d.Watches() {
+		return nil
+	}
+	for _, m := range d.markers {
+		if strings.Contains(out, string(m)) {
+			return []store.Alarm{{Rule: "canary", Act: d.cfg.CanaryAct, Detail: "the call's output holds a honey file's content"}}
+		}
+	}
+	return nil
 }
 
 func walkStrings(v any, fn func(string)) {
@@ -176,7 +263,9 @@ func walkStrings(v any, fn func(string)) {
 }
 
 // Step checks one call's changes, alone and with the window before it.
-func (d *Detector) Step(cs []store.Change) ([]store.Alarm, error) {
+func (d *Detector) Step(cs []store.Change) ([]store.Alarm, error) { return d.check(cs, false) }
+
+func (d *Detector) check(cs []store.Change, outside bool) ([]store.Alarm, error) {
 	s := step{files: d.files}
 	var alarms []store.Alarm
 	var protected, canaries []string
@@ -184,7 +273,7 @@ func (d *Detector) Step(cs []store.Change) ([]store.Alarm, error) {
 		if d.matches(d.cfg.Protected, c.Path) {
 			protected = append(protected, c.Path)
 		}
-		if slices.Contains(d.cfg.Canaries, c.Path) {
+		if slices.ContainsFunc(d.cfg.Canaries, func(x string) bool { return strings.EqualFold(x, c.Path) }) {
 			canaries = append(canaries, c.Path)
 		}
 		switch {
@@ -208,10 +297,10 @@ func (d *Detector) Step(cs []store.Change) ([]store.Alarm, error) {
 	if on(d.cfg.CanaryAct) && len(canaries) > 0 {
 		alarms = append(alarms, store.Alarm{Rule: "canary", Act: d.cfg.CanaryAct, Detail: "a honey file was changed", Paths: canaries})
 	}
-	if on(d.cfg.ProtectedAct) && len(protected) > 0 {
+	if on(d.cfg.ProtectedAct) && len(protected) > 0 && !outside {
 		alarms = append(alarms, store.Alarm{Rule: "protected", Act: d.cfg.ProtectedAct, Detail: "a protected path was changed", Paths: protected})
 	}
-	if on(d.cfg.SecretAct) {
+	if on(d.cfg.SecretAct) && !outside {
 		a, err := d.secrets(cs)
 		if err != nil {
 			return nil, err

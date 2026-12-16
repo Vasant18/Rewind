@@ -57,7 +57,7 @@ steps, so damage spread one file per call still adds up.
 | delete | 20 files deleted, or 25% of the workspace (at least 5). Moved files do not count. | pause |
 | encrypt | 3 files rewritten from content with structure into random-looking content | stop |
 | rename | 5 files renamed by appending one extension, as `a.go` → `a.go.locked`. `.js` → `.ts` is a refactor and does not count. | pause |
-| canary | a honey file changed, or named in any tool call's input, reads included | stop |
+| canary | a honey file changed; named in a call's input, resolved in the workspace, so another case or a link still counts; or its content in a call's output, which catches a search that reads everything (that output is withheld) | stop |
 | protected | `.git/hooks/`, `.git/config`, CI configs, `.husky/` | pause |
 | secret | a key or token that was not in the file before | log |
 
@@ -70,6 +70,11 @@ steps, so damage spread one file per call still adds up.
     (1,800 samples).
 
   Files under 256 bytes are not judged.
+- **Changes between calls are checked too.** A process an agent left
+  running can keep working after its call returns. So delete, encrypt,
+  rename and canary rules also run on drift, and a halt from drift stops the
+  next call before it starts. Protected paths and secrets are not checked on
+  drift, since people edit those.
 - **Pause** refuses further changes until a person runs
   `rewind resume -note "who and why"`. Alternatively, `Options.Ask` can let
   the run go on inline. A resume is recorded.
