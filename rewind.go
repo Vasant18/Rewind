@@ -15,7 +15,9 @@ package rewind
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/Vasant18/rewind/snap"
@@ -37,6 +39,7 @@ type Options struct {
 type Recorder struct {
 	st   *store.Store
 	sn   *snap.Snapshotter
+	ws   *os.Root // what a restore writes through
 	opt  Options
 	turn chan struct{} // held by the call being recorded
 	last store.Hash    // the workspace as last recorded; guarded by turn
@@ -56,7 +59,12 @@ func New(workspace string, st *store.Store, opt Options) (*Recorder, error) {
 		sn.Close()
 		return nil, err
 	}
-	r := &Recorder{st: st, sn: sn, opt: opt, turn: make(chan struct{}, 1)}
+	ws, err := os.OpenRoot(sn.Dir())
+	if err != nil {
+		sn.Close()
+		return nil, err
+	}
+	r := &Recorder{st: st, sn: sn, ws: ws, opt: opt, turn: make(chan struct{}, 1)}
 	res, err := sn.Snapshot()
 	if err == nil {
 		rs := st.Records()
@@ -70,14 +78,14 @@ func New(workspace string, st *store.Store, opt Options) (*Recorder, error) {
 		}
 	}
 	if err != nil {
-		sn.Close()
+		r.Close()
 		return nil, err
 	}
 	return r, nil
 }
 
 // Close stops recording. The store stays open; it is the caller's.
-func (r *Recorder) Close() error { return r.sn.Close() }
+func (r *Recorder) Close() error { return errors.Join(r.sn.Close(), r.ws.Close()) }
 
 // Err is why recording stopped, or nil while it works.
 func (r *Recorder) Err() error {

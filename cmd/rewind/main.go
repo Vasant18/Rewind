@@ -4,6 +4,7 @@
 //	rewind -store DIR log
 //	rewind -store DIR show N
 //	rewind -store DIR diff N [PATH]
+//	rewind -store DIR restore (-before N | -after N) [-only-agent] [-force] [-dry-run]
 //	rewind -store DIR verify
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
@@ -31,6 +32,8 @@ const usage = `usage: rewind [-store DIR] <command>
   log                                        list the timeline
   show N                                     what record N did
   diff N [PATH]                              the paths record N changed, or one file's diff
+  restore -before N | -after N               put the workspace back to that point
+          [-only-agent] [-force] [-dry-run]  only the agent's changes; even conflicts; plan only
   verify                                     check every object and the chain
 `
 
@@ -52,6 +55,8 @@ func main() {
 		err = show(*dir, args)
 	case "diff":
 		err = diff(*dir, args)
+	case "restore":
+		err = restoreCmd(*dir, args)
 	case "verify":
 		err = verify(*dir)
 	default:
@@ -59,7 +64,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "rewind:", err)
+		fmt.Fprintln(os.Stderr, "rewind:", clean(err.Error())) // errors can carry file names
 		os.Exit(1)
 	}
 }
@@ -96,7 +101,7 @@ func snapshot(dir string, args []string) error {
 	last := rs[len(rs)-1]
 	fmt.Printf("record %d: %s %s\n", last.Seq, last.Kind, counts(last.Changed))
 	for _, p := range last.Skipped {
-		fmt.Println("skipped:", p)
+		fmt.Println("skipped:", clean(p))
 	}
 	return nil
 }
@@ -286,16 +291,79 @@ func diff(dir string, args []string) error {
 	return err
 }
 
+func restoreCmd(dir string, args []string) error {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	before := fs.Int64("before", 0, "restore the workspace as it was just before record `N`")
+	after := fs.Int64("after", 0, "restore the workspace as it was just after record `N`")
+	onlyAgent := fs.Bool("only-agent", false, "put back only what agent steps changed; keep other changes")
+	force := fs.Bool("force", false, "with -only-agent, restore paths changed both by the agent and outside it")
+	dry := fs.Bool("dry-run", false, "print the plan and change nothing")
+	fs.Parse(args)
+	if (*before == 0) == (*after == 0) || fs.NArg() != 0 {
+		return fmt.Errorf("restore takes one of -before N or -after N")
+	}
+	to := rewind.Before(*before)
+	if *after != 0 {
+		to = rewind.After(*after)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ws := st.Workspace()
+	if ws == "" {
+		return fmt.Errorf("the store records no workspace yet")
+	}
+	// The same exclusions as the record, or the excluded paths would look
+	// deleted.
+	var exclude []string
+	if rs := st.Records(); len(rs) > 0 {
+		exclude = rs[len(rs)-1].Exclude
+	}
+	rec, err := rewind.New(ws, st, rewind.Options{Exclude: exclude})
+	if err != nil {
+		return err
+	}
+	defer rec.Close()
+	r, err := rec.Restore(to, rewind.RestoreOptions{OnlyAgent: *onlyAgent, Force: *force, DryRun: *dry})
+	for _, a := range r.Plan.Actions {
+		fmt.Println(clean(fmt.Sprintf("  %-8s %s", a.Kind, a.Path)))
+	}
+	for _, c := range r.Plan.Conflicts {
+		fmt.Println(clean(fmt.Sprintf("  CONFLICT %s: %s", c.Path, c.Why)))
+	}
+	for _, k := range r.Plan.Kept {
+		fmt.Println(clean(fmt.Sprintf("  kept     %s: %s", k.Path, k.Why)))
+	}
+	if len(exclude) > 0 {
+		fmt.Println(clean("  excluded paths are not restored: " + strings.Join(exclude, " ")))
+	}
+	switch {
+	case err != nil && r.Record.Seq == 0:
+		return err
+	case err != nil:
+		return fmt.Errorf("record %d: %w", r.Record.Seq, err)
+	case *dry:
+		fmt.Printf("dry run: %d changes planned, nothing done\n", len(r.Plan.Actions))
+	case len(r.Plan.Actions) == 0 && len(r.Plan.Conflicts) == 0:
+		fmt.Printf("record %d: already %s, nothing to do\n", r.Record.Seq, to)
+	default:
+		fmt.Printf("record %d: %s, checked by hash\n", r.Record.Seq, clean(r.Record.Note))
+	}
+	return nil
+}
+
 func verify(dir string) error {
 	r, err := store.Verify(dir)
 	if err != nil {
 		return err
 	}
 	for _, n := range r.Notes {
-		fmt.Println("note:", n)
+		fmt.Println("note:", clean(n))
 	}
 	for _, p := range r.Problems {
-		fmt.Println("PROBLEM:", p)
+		fmt.Println("PROBLEM:", clean(p))
 	}
 	fmt.Printf("%d objects, %d records, head %s\n", r.Objects, r.Records, r.Head)
 	if !r.OK() {
