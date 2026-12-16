@@ -249,6 +249,31 @@ func TestDeletingThenRewritingWithJunkIsEncryption(t *testing.T) {
 	}
 }
 
+// A path that is both a rewrite of itself and a rename of another deleted
+// file counts as both: a.txt.locked written back after a.txt and an old
+// a.txt.locked were deleted.
+func TestASameNameRewriteDoesNotHideARename(t *testing.T) {
+	files := many(200, src, func(int) string { return "package src\n" })
+	for i := range 6 {
+		files[src(i)+".locked"] = "an old note\n"
+	}
+	f := newFixture(t, Defaults(), files)
+	edits := map[string]string{}
+	for i := range 6 {
+		edits[src(i)], edits[src(i)+".locked"] = "", ""
+	}
+	if got := rules(f.step(edits)); got != "" {
+		t.Fatalf("12 of 206 deleted: %q", got)
+	}
+	edits = map[string]string{}
+	for i := range 6 {
+		edits[src(i)+".locked"] = "package src\n"
+	}
+	if got := rules(f.step(edits)); !strings.Contains(got, "rename:pause") {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestEntropyRulesSpareWhatWasAlwaysRandom(t *testing.T) {
 	files := many(5, func(i int) string { return fmt.Sprintf("img/%d.png", i) }, func(i int) string { return random(uint64(i), 3000) })
 	f := newFixture(t, Defaults(), files)
@@ -422,6 +447,21 @@ func TestInputResolvesPathsInTheWorkspace(t *testing.T) {
 		in, _ := json.Marshal(map[string]string{"path": p})
 		if len(f.d.Input(in)) == 0 {
 			t.Errorf("%s was not the canary", p)
+		}
+	}
+	// The same, spelt another way: macOS's /private prefix, another case.
+	var other string
+	if rest, ok := strings.CutPrefix(ws, "/private/"); ok {
+		other = "/" + rest
+	} else if strings.HasPrefix(ws, "/var/") {
+		other = "/private" + ws
+	}
+	if other != "" {
+		for _, p := range []string{filepath.Join(other, "creds"), strings.ToUpper(filepath.Join(other, "backup/aws-credentials.bak"))} {
+			in, _ := json.Marshal(map[string]string{"path": p})
+			if len(f.d.Input(in)) == 0 {
+				t.Errorf("%s was not the canary", p)
+			}
 		}
 	}
 	// Paths outside it are never looked at: a link out there is missed here,

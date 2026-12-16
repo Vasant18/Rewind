@@ -87,7 +87,8 @@ type Detector struct {
 
 	root    *os.Root      // the workspace, to resolve paths named in input
 	honey   []os.FileInfo // the canaries as files, for os.SameFile
-	real    []string      // the canaries' absolute paths, links resolved
+	real    []string      // the canaries' absolute paths, every spelling
+	aliases []string      // the workspace's absolute path, every spelling
 	markers [][]byte      // lines of canary content, to find it in output
 }
 
@@ -156,15 +157,12 @@ func markers(b []byte) [][]byte {
 // root must have been opened with the workspace's absolute path.
 func (d *Detector) Attach(root *os.Root) {
 	d.root = root
+	d.aliases = aliases(root.Name())
 	for _, c := range d.cfg.Canaries {
 		if info, err := root.Stat(c); err == nil {
 			d.honey = append(d.honey, info)
 		}
-		abs := filepath.Join(root.Name(), filepath.FromSlash(c))
-		d.real = append(d.real, abs)
-		if r, err := filepath.EvalSymlinks(abs); err == nil && r != abs {
-			d.real = append(d.real, r)
-		}
+		d.real = append(d.real, aliases(filepath.Join(root.Name(), filepath.FromSlash(c)))...)
 	}
 }
 
@@ -236,14 +234,47 @@ func (d *Detector) same(s string, i int) bool {
 	// touched: a stat there could reach an automounted network share.
 	p := s
 	if filepath.IsAbs(s) {
-		rel, err := filepath.Rel(d.root.Name(), filepath.Clean(s))
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return slices.Contains(d.real, filepath.Clean(s))
+		rel, ok := d.inside(filepath.Clean(s))
+		if !ok {
+			return slices.ContainsFunc(d.real, func(r string) bool { return strings.EqualFold(r, filepath.Clean(s)) })
 		}
 		p = rel
 	}
 	info, err := d.root.Stat(path.Clean(filepath.ToSlash(p)))
 	return err == nil && os.SameFile(info, d.honey[i])
+}
+
+// inside turns an absolute path under the workspace, spelt any way the
+// workspace is known by, into one relative to it.
+func (d *Detector) inside(p string) (string, bool) {
+	for _, a := range d.aliases {
+		if strings.EqualFold(p, a) {
+			return ".", true
+		}
+		if len(p) > len(a) && p[len(a)] == filepath.Separator && strings.EqualFold(p[:len(a)], a) {
+			return p[len(a)+1:], true
+		}
+	}
+	return "", false
+}
+
+// aliases are the spellings of an absolute path: as given, with links
+// resolved, and with macOS's /private prefix on or off (/var is
+// /private/var there).
+func aliases(dir string) []string {
+	out := []string{filepath.Clean(dir)}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		out = append(out, r)
+	}
+	for _, a := range slices.Clone(out) {
+		if rest, ok := strings.CutPrefix(a, "/private/"); ok {
+			out = append(out, "/"+rest)
+		} else if strings.HasPrefix(a, "/var/") || strings.HasPrefix(a, "/tmp/") || strings.HasPrefix(a, "/etc/") {
+			out = append(out, "/private"+a)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func hasSuffixFold(s, suffix string) bool {
@@ -399,7 +430,6 @@ func (d *Detector) counted() ([]store.Alarm, error) {
 			if hit {
 				encrypted = append(encrypted, c.Path)
 			}
-			continue
 		}
 		old, ext, ok := appended(c.Path, gone)
 		if !ok {
