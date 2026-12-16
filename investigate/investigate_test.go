@@ -201,11 +201,26 @@ func TestAProposalOutsideTheIncidentIsRejected(t *testing.T) {
 		`{"first_bad_step": 99, "only_agent": false, "summary": "x"}`:  "not between",
 		`I am not sure what happened.`:                                 "no verdict",
 		`{"first_bad_step": 3, "command": "rm -rf /", "summary": "x"}`: "not valid",
+		`{"first_bad_step": 3, "only_agent": true, "summary": "x"}`:    "only_agent would keep",
 	} {
 		rep := investigator(t, encrypted(t), final)
 		if !strings.Contains(rep.Rejected, why) || rep.Finding.Command != rep.Triage.Command {
 			t.Errorf("%s: %+v", final, rep)
 		}
+	}
+}
+
+// The model may narrow what a restore keeps, never widen it, and a
+// narrower scope is shown as a disagreement, not agreement.
+func TestTheModelCannotLoosenTheRestoreScope(t *testing.T) {
+	f := newFixture(t)
+	f.step(func() { f.encrypt("docs/a.md") }) // 2
+	f.write("mine.txt", "my notes")           // drift 3
+	f.step(func() { f.encrypt("docs/b.md") }) // 4
+	f.step(func() { f.encrypt("docs/c.md") }) // 5: alarm; triage says -only-agent
+	rep := investigator(t, f, `{"first_bad_step": 2, "only_agent": false, "summary": "x"}`)
+	if rep.Agreed || rep.Rejected != "" || rep.Finding.Command != "rewind restore -before 2" {
+		t.Fatalf("%+v", rep)
 	}
 }
 

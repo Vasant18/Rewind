@@ -23,7 +23,8 @@ type Report struct {
 	Finding Finding
 	// Summary is the model's explanation, for a person to read.
 	Summary string
-	// Agreed is whether the model and the triage named the same step.
+	// Agreed is whether the model and the triage named the same step and
+	// the same scope.
 	Agreed bool
 	// Rejected says why the model's proposal was not used, if it was not.
 	Rejected string
@@ -95,7 +96,7 @@ func Investigate(ctx context.Context, st *store.Store, model llm.Model, opt Opti
 		}
 	}
 	rep.Finding = f
-	rep.Agreed = v.FirstBad == tri.FirstBad
+	rep.Agreed = v.FirstBad == tri.FirstBad && v.OnlyAgent == tri.OnlyAgent
 	return rep, nil
 }
 
@@ -125,6 +126,11 @@ func verdict(out string) (answer, error) {
 // at or before the alarm, after the last resume or restore.
 func check(st *store.Store, tri Finding, a answer) string {
 	rs := st.Records()
+	// Keeping outside changes is the triage's call alone: when it attributes
+	// them to the incident, the model may not keep them.
+	if a.OnlyAgent && !tri.OnlyAgent {
+		return "only_agent would keep changes the triage counts as part of the incident"
+	}
 	if a.FirstBad < 1 || a.FirstBad > tri.Alarm {
 		return fmt.Sprintf("record %d is not between the start and the alarm (record %d)", a.FirstBad, tri.Alarm)
 	}
