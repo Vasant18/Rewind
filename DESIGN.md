@@ -258,9 +258,9 @@ It is built like VEIL's attack suite:
   - records sealed apart from the fields their chain needs.
 
   See the README.
-- **Head hashes shipped elsewhere,** such as VEIL's control plane, as an
-  outside anchor for the chain. (A store run by its own process and user is
-  done: the vault and rewindd.)
+- **Head hashes shipped elsewhere (done):** every record's hash is anchored
+  in VEIL's control plane. (A store run by its own process and user is done
+  too: the vault and rewindd.)
 - **Compensations:** a tool can register an undo action (for example, delete
   the ticket it created), and restore runs it with approval.
 - **VEIL link:** VEIL's MCP audit records show up in `rewind show`.

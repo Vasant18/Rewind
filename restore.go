@@ -120,7 +120,7 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 		rec.Error = checkErr.Error()
 	}
 	if rec, err = r.changed(r.record(rec, after)); err == nil {
-		rec, _, err = r.st.Append(rec)
+		rec, _, err = r.append(rec)
 	}
 	if err != nil {
 		return out, r.stop(fmt.Errorf("the restore ran but was not recorded: %w", err))

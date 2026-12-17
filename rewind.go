@@ -25,7 +25,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/Vasant18/rewind/anchor"
 	"github.com/Vasant18/rewind/detect"
 	"github.com/Vasant18/rewind/snap"
 	"github.com/Vasant18/rewind/store"
@@ -52,6 +54,12 @@ type Options struct {
 	// Irreversible names tools whose effects outside the workspace, such
 	// as a sent message, no restore can take back.
 	Irreversible []string
+	// Anchor sends each record's hash, as it is written, to a VEIL control
+	// plane, which keeps it where the store cannot reach. Recording stops
+	// if the control plane holds another history for this store, or has
+	// taken none of the last AnchorLag records (3 if unset).
+	Anchor    *anchor.Client
+	AnchorLag int
 }
 
 // Paused is what Ask is shown.
@@ -75,6 +83,9 @@ type Recorder struct {
 	broken  error
 	halted  []store.Alarm // pause and stop alarms not yet resumed
 	stopped bool
+
+	genesis  store.Hash // the store's first record, its name at the anchor
+	anchored int64      // the newest record the anchor has taken
 }
 
 // New starts recording the workspace into st. It takes a first snapshot: a
@@ -106,9 +117,12 @@ func (r *Recorder) start() error {
 	if err != nil {
 		return err
 	}
+	if err := r.checkAnchors(); err != nil {
+		return err
+	}
 	rs := r.st.Records()
 	if len(rs) == 0 {
-		if _, _, err := r.st.Append(r.record(store.Record{Kind: store.Snapshot, After: res.Root, Note: "first snapshot"}, res)); err != nil {
+		if _, _, err := r.append(r.record(store.Record{Kind: store.Snapshot, After: res.Root, Note: "first snapshot"}, res)); err != nil {
 			return err
 		}
 		r.last = res.Root
@@ -132,6 +146,86 @@ func (r *Recorder) start() error {
 	}
 	return r.drift(res, "changed while nothing was recording", false)
 }
+
+// append adds a record and anchors it.
+func (r *Recorder) append(rec store.Record) (store.Record, store.Hash, error) {
+	rec, h, err := r.st.Append(rec)
+	if err == nil {
+		r.anchor(rec.Seq, h)
+	}
+	return rec, h, err
+}
+
+// checkAnchors holds the store to what the control plane kept of it before
+// recording more. A store that does not match was rewritten, cut short or
+// replaced, and nothing it says can be trusted; one the control plane
+// cannot be asked about is not recorded to either.
+func (r *Recorder) checkAnchors() error {
+	if r.opt.Anchor == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	chain := anchor.Chain(r.st)
+	var as []anchor.Anchor
+	if len(chain) > 0 {
+		r.genesis = chain[0]
+		var err error
+		if as, err = r.opt.Anchor.Anchors(ctx, r.genesis); err != nil {
+			return fmt.Errorf("checking the store against its anchors: %w", err)
+		}
+	}
+	hs, err := r.opt.Anchor.Histories(ctx, r.sn.Dir())
+	if err != nil {
+		return fmt.Errorf("checking the store against its anchors: %w", err)
+	}
+	if problems := anchor.Check(chain, as, hs); len(problems) > 0 {
+		return fmt.Errorf("the store does not match what was anchored: %s", strings.Join(problems, "; "))
+	}
+	for _, a := range as {
+		r.anchored = max(r.anchored, a.Seq)
+	}
+	// Records written while the anchor was out of reach go now; the newest
+	// vouches for every one before it.
+	if n := int64(len(chain)); n > r.anchored {
+		r.anchor(n, chain[n-1])
+		if err := r.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// anchor sends one record's hash. Another history at the control plane
+// stops recording at once; the control plane out of reach stops it only
+// once too many records have gone unanchored.
+func (r *Recorder) anchor(seq int64, h store.Hash) {
+	a := r.opt.Anchor
+	if a == nil {
+		return
+	}
+	if seq == 1 {
+		r.genesis = h
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := a.Send(ctx, anchor.Anchor{Record: r.genesis, Seq: seq, Head: h, Name: anchor.Name(r.sn.Dir())})
+	lag := int64(r.opt.AnchorLag)
+	if lag <= 0 {
+		lag = 3
+	}
+	switch {
+	case err == nil:
+		r.anchored = seq
+	case errors.Is(err, anchor.ErrRewritten), errors.Is(err, anchor.ErrNotYours):
+		r.stop(fmt.Errorf("anchoring record %d: %w", seq, err))
+	case seq-r.anchored >= lag:
+		r.stop(fmt.Errorf("the anchor has taken no record since %d: %w", r.anchored, err))
+	}
+}
+
+// Dir is the workspace being recorded.
+func (r *Recorder) Dir() string { return r.sn.Dir() }
 
 // Close stops recording. The store stays open; it is the caller's.
 func (r *Recorder) Close() error { return errors.Join(r.sn.Close(), r.ws.Close()) }
@@ -191,7 +285,7 @@ func (r *Recorder) resume(note string) error {
 	if alarms, _ := r.Halted(); len(alarms) == 0 {
 		return nil
 	}
-	if _, _, err := r.st.Append(store.Record{Kind: store.Resume, Before: r.last, After: r.last, Note: note}); err != nil {
+	if _, _, err := r.append(store.Record{Kind: store.Resume, Before: r.last, After: r.last, Note: note}); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -298,7 +392,7 @@ func (t watched) Run(ctx context.Context, input json.RawMessage) (string, error)
 func (r *Recorder) refuse(ctx context.Context, name string, input json.RawMessage, alarms []store.Alarm) error {
 	in, err := r.st.Put(input)
 	if err == nil {
-		_, _, err = r.st.Append(store.Record{Kind: store.Step, CallKey: tool.CallKey(ctx), Tool: name, Input: in,
+		_, _, err = r.append(store.Record{Kind: store.Step, CallKey: tool.CallKey(ctx), Tool: name, Input: in,
 			Before: r.last, After: r.last, Error: "refused: " + describe(alarms), Alarms: alarms, Note: "not run"})
 	}
 	if err != nil {
@@ -373,7 +467,7 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 		rec.Alarms = append(withheld, rec.Alarms...)
 	}
 	if err == nil {
-		_, _, err = r.st.Append(rec)
+		_, _, err = r.append(rec)
 	}
 	if err != nil {
 		r.stop(fmt.Errorf("%s ran but was not recorded: %w", name, err))
@@ -397,7 +491,7 @@ func (r *Recorder) drift(now snap.Result, note string, notify bool) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := r.st.Append(rec); err != nil {
+	if _, _, err := r.append(rec); err != nil {
 		return err
 	}
 	r.last = now.Root

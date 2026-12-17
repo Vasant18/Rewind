@@ -31,6 +31,7 @@ import (
 	"crypto/hpke"
 
 	"github.com/Vasant18/rewind"
+	"github.com/Vasant18/rewind/anchor"
 	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
@@ -55,6 +56,8 @@ const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR] <comman
 
   -key FILE unlocks an encrypted store, or encrypts a new one to that key;
   -encrypt-to PUBKEY adds another recipient, say a recovery key.
+  -anchor URL sends every record's hash to a VEIL control plane, and makes
+  verify hold the store to it; the plane's token is in REWIND_ANCHOR_TOKEN.
 `
 
 func main() {
@@ -63,6 +66,7 @@ func main() {
 	flag.StringVar(&vaultWorkspace, "workspace", "", "with -vault, the workspace whose record to use")
 	flag.StringVar(&keyFile, "key", os.Getenv("REWIND_KEY"), "the private key `FILE` that unlocks an encrypted store, or encrypts a new one")
 	flag.Var(&encryptTo, "encrypt-to", "a new store is also encrypted to this public `KEY` (repeatable), say a recovery key")
+	flag.StringVar(&anchorURL, "anchor", os.Getenv("REWIND_ANCHOR"), "a VEIL control plane `URL` to anchor every record to; its plane token in REWIND_ANCHOR_TOKEN")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	if flag.NArg() > 0 && flag.Arg(0) == "keygen" {
@@ -105,8 +109,8 @@ func main() {
 }
 
 var (
-	vaultSocket, vaultWorkspace, keyFile string
-	encryptTo                            patterns
+	vaultSocket, vaultWorkspace, keyFile, anchorURL string
+	encryptTo                                       patterns
 )
 
 // openStore opens the store in dir, or the workspace's store in the vault.
@@ -227,7 +231,7 @@ func snapshot(dir string, args []string) error {
 	}
 	defer st.Close()
 	n := len(st.Records())
-	r, err := rewind.New(fs.Arg(0), st, rewind.Options{Exclude: exclude})
+	r, err := rewind.New(fs.Arg(0), st, rewind.Options{Exclude: exclude, Anchor: anchorClient()})
 	if err != nil {
 		return err
 	}
@@ -513,8 +517,41 @@ func open(st *store.Store) (*rewind.Recorder, []string, error) {
 	if rs := st.Records(); len(rs) > 0 {
 		exclude = rs[len(rs)-1].Exclude
 	}
-	rec, err := rewind.New(ws, st, rewind.Options{Exclude: exclude})
+	rec, err := rewind.New(ws, st, rewind.Options{Exclude: exclude, Anchor: anchorClient()})
 	return rec, exclude, err
+}
+
+// anchorClient is the control plane to anchor to, from -anchor and
+// REWIND_ANCHOR_TOKEN, or nil.
+func anchorClient() *anchor.Client {
+	if anchorURL == "" {
+		return nil
+	}
+	return anchor.New(anchorURL, os.Getenv("REWIND_ANCHOR_TOKEN"))
+}
+
+// checkAnchors holds the store to what the control plane kept of it.
+func checkAnchors(st *store.Store) ([]string, error) {
+	c := anchorClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	chain := anchor.Chain(st)
+	var as []anchor.Anchor
+	if len(chain) > 0 {
+		var err error
+		if as, err = c.Anchors(ctx, chain[0]); err != nil {
+			return nil, err
+		}
+	}
+	hs, err := c.Histories(ctx, st.Workspace())
+	if err != nil {
+		return nil, err
+	}
+	problems := anchor.Check(chain, as, hs)
+	if len(as) == 0 && len(chain) > 0 {
+		problems = append(problems, "nothing of this store was anchored")
+	}
+	return problems, nil
 }
 
 func resumeCmd(dir string, args []string) error {
@@ -634,13 +671,19 @@ func printFinding(who string, f investigate.Finding) {
 func verify(dir string) error {
 	var r store.Report
 	var err error
-	if vaultSocket == "" && keyFile == "" {
+	if vaultSocket == "" && keyFile == "" && anchorURL == "" {
 		r, err = store.Verify(dir) // without the lock: a running recorder may hold it
 	} else {
 		var st *store.Store
 		if st, err = openStore(dir, false); err == nil {
 			defer st.Close()
 			r, err = st.Verify()
+			if err == nil && anchorURL != "" {
+				var problems []string
+				if problems, err = checkAnchors(st); err == nil {
+					r.Problems = append(r.Problems, problems...)
+				}
+			}
 		}
 	}
 	if err != nil {

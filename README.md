@@ -20,7 +20,7 @@ The design, milestones and rogue-agent eval plan are in
 | M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
 | M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
 | M6 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
-| Later | A vault run as another user; encryption at rest with a post-quantum key wrap | done |
+| Later | A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL | done |
 
 ## Recording an agent
 
@@ -263,6 +263,38 @@ rewind log                                              # without a key: only th
 - **Only an empty store can be encrypted.** Once encrypted, it stays
   encrypted.
 
+## Anchoring the chain
+
+A timeline's chain shows an edit. But someone who can write the store can do
+more without leaving a broken chain:
+- rewrite every record from the edit on, with every hash recomputed;
+- cut records from the end;
+- swap the store for a fresh one.
+
+So Rewind can keep a copy of the chain where the store cannot reach: VEIL's
+control plane.
+
+```
+export REWIND_ANCHOR=https://veilcp.internal:8790 REWIND_ANCHOR_TOKEN=...   # a plane token
+rewind snapshot ~/src/project      # every record's hash goes to veilcp as it is written
+rewind verify                      # the store held to what veilcp kept
+```
+
+- **The recorder sends each record's hash as soon as it appends it.**
+  Anchors are filed under the store's first record and a hash of the
+  workspace path, so veilcp never learns the path.
+- **Before recording, it checks the store against the anchors** and the
+  workspace's other histories, and refuses to record over a mismatch.
+- **Recording stops** if veilcp holds another hash for a record, or has
+  taken none of the last 3 records.
+- **`scripts/anchor-e2e.sh`** runs the real veilcp and rewind binaries. It
+  rewrites record 3 with every hash after it recomputed, cuts records from
+  the end, and throws the store away and starts again. Each verifies clean
+  on its own, and each is caught against the anchors.
+- **It works with an encrypted store and through a vault alike.** Anchors
+  are hashes of the records as stored, so veilcp learns nothing of what
+  they hold.
+
 ## Investigating
 
 ```
@@ -445,4 +477,7 @@ detector was on with its defaults.
 go test ./...
 ```
 
-Offline, no network, no model.
+Offline, no network, no model. They need
+[WAYNE](https://github.com/Vasant18/wayne) and
+[VEIL](https://github.com/Vasant18/veil) cloned next to this repository:
+the anchor tests run VEIL's control plane in process.
