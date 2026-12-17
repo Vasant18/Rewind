@@ -277,31 +277,36 @@ func openRandom(a cipher.AEAD, raw, ad []byte) ([]byte, error) {
 
 // private is what a sealed record keeps out of the clear.
 type private struct {
-	CallKey      string   `json:"call_key,omitempty"`
-	Tool         string   `json:"tool,omitempty"`
-	Error        string   `json:"error,omitempty"`
-	Changed      *Counts  `json:"changed,omitempty"`
-	Exclude      []string `json:"exclude,omitempty"`
-	Skipped      []string `json:"skipped,omitempty"`
-	Alarms       []Alarm  `json:"alarms,omitempty"`
-	Irreversible bool     `json:"irreversible,omitempty"`
-	Note         string   `json:"note,omitempty"`
+	CallKey      string        `json:"call_key,omitempty"`
+	Tool         string        `json:"tool,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	Changed      *Counts       `json:"changed,omitempty"`
+	Exclude      []string      `json:"exclude,omitempty"`
+	Skipped      []string      `json:"skipped,omitempty"`
+	Alarms       []Alarm       `json:"alarms,omitempty"`
+	Irreversible bool          `json:"irreversible,omitempty"`
+	Undo         *Compensation `json:"undo,omitempty"`
+	Note         string        `json:"note,omitempty"`
 }
 
 // recordAD binds a record's sealed part to the fields kept in the clear,
 // so it cannot be moved onto another record.
 func recordAD(e Record) []byte {
-	return fmt.Appendf(nil, "rewind record|%s|%s|%x|%x|%x", e.Kind, e.Time.UTC().Format(time.RFC3339Nano), e.Before, e.After, e.Input)
+	ad := fmt.Appendf(nil, "rewind record|%s|%s|%x|%x|%x", e.Kind, e.Time.UTC().Format(time.RFC3339Nano), e.Before, e.After, e.Input)
+	if e.Undoes != 0 {
+		ad = fmt.Appendf(ad, "|undoes %d", e.Undoes)
+	}
+	return ad
 }
 
 // sealRecord moves a record's private fields into its sealed part.
 func (s *sealer) sealRecord(e Record) (Record, error) {
-	p := private{e.CallKey, e.Tool, e.Error, e.Changed, e.Exclude, e.Skipped, e.Alarms, e.Irreversible, e.Note}
+	p := private{e.CallKey, e.Tool, e.Error, e.Changed, e.Exclude, e.Skipped, e.Alarms, e.Irreversible, e.Undo, e.Note}
 	b, err := json.Marshal(p)
 	if err != nil {
 		return e, err
 	}
-	env := Record{Seq: e.Seq, Prev: e.Prev, Time: e.Time, Kind: e.Kind, Input: e.Input, Before: e.Before, After: e.After}
+	env := Record{Seq: e.Seq, Prev: e.Prev, Time: e.Time, Kind: e.Kind, Input: e.Input, Before: e.Before, After: e.After, Undoes: e.Undoes}
 	env.Sealed = sealRandom(s.rec, b, recordAD(env))
 	return env, nil
 }
@@ -321,7 +326,7 @@ func (s *sealer) openRecord(env Record) (Record, error) {
 	}
 	e := env
 	e.CallKey, e.Tool, e.Error, e.Changed = p.CallKey, p.Tool, p.Error, p.Changed
-	e.Exclude, e.Skipped, e.Alarms, e.Irreversible, e.Note = p.Exclude, p.Skipped, p.Alarms, p.Irreversible, p.Note
+	e.Exclude, e.Skipped, e.Alarms, e.Irreversible, e.Undo, e.Note = p.Exclude, p.Skipped, p.Alarms, p.Irreversible, p.Undo, p.Note
 	e.Sealed = nil
 	return e, nil
 }
@@ -338,6 +343,10 @@ func (s *Store) Append(e Record) (Record, Hash, error) {
 	}
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC().Round(0)
+	}
+	// The backend sees only the envelope, without the undo.
+	if e.Undo != nil && e.Kind != Step {
+		return e, Hash{}, fmt.Errorf("only a step has an undo, not a %s record", e.Kind)
 	}
 	env, err := s.seal.sealRecord(e)
 	if err != nil {

@@ -141,7 +141,14 @@ Each rule is set to `log`, `pause` or `stop`:
 - tools can be marked irreversible;
 - during a pause, irreversible calls always need approval;
 - a restore lists every irreversible call made after the restore point, so the
-  report says plainly what was not undone.
+  report says plainly what was not undone;
+- a tool whose calls can be taken back (a ticket opened, a comment posted)
+  gets a compensation instead. The host gives the undo tool and builds its
+  input from the call; the step records both. A restore runs them newest
+  first, each only with a person's approval. Each is written as `undoing`
+  then `undo`, so a crash shows an undo that may have run, and it is never
+  run again unasked. The tool run is always the one the host gives now, not
+  the one the record names.
 
 ### Restore (`restore/`)
 
@@ -261,8 +268,8 @@ It is built like VEIL's attack suite:
 - **Head hashes shipped elsewhere (done):** every record's hash is anchored
   in VEIL's control plane. (A store run by its own process and user is done
   too: the vault and rewindd.)
-- **Compensations:** a tool can register an undo action (for example, delete
-  the ticket it created), and restore runs it with approval.
+- **Compensations (done):** a tool can have an undo (for example, close the
+  ticket it opened), and a restore runs it with approval. See the README.
 - **VEIL link:** VEIL's MCP audit records show up in `rewind show`.
 
 ## Stack

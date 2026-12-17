@@ -86,6 +86,9 @@ func Verify(dir string) (Report, error) {
 		if !e.Input.IsZero() {
 			w.chunk(e.Input, what)
 		}
+		if e.Undoes != 0 && t.records[e.Undoes-1].Kind != Step {
+			r.problem("%s undoes record %d, which is a %s, not a step", what, e.Undoes, t.records[e.Undoes-1].Kind)
+		}
 	}
 	return r, nil
 }

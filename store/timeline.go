@@ -28,7 +28,19 @@ const (
 	Restore RecordKind = "restore"
 	// Resume is a person letting the agent go on after an alarm.
 	Resume RecordKind = "resume"
+	// Undoing is an undo about to run: written before the call, so a crash
+	// during it shows the undo may have run.
+	Undoing RecordKind = "undoing"
+	// Undo is an undo that ran, and what it did to the workspace.
+	Undo RecordKind = "undo"
 )
+
+// Compensation is the call that takes back a step's effect outside the
+// workspace, such as closing the ticket the step opened.
+type Compensation struct {
+	Tool  string          `json:"tool"`
+	Input json.RawMessage `json:"input"`
+}
 
 // Act is what an alarm does to the run.
 type Act string
@@ -73,8 +85,12 @@ type Record struct {
 	Alarms []Alarm `json:"alarms,omitempty"`
 	// Irreversible steps did something outside the workspace, such as
 	// sending a message, that no restore can take back.
-	Irreversible bool   `json:"irreversible,omitempty"`
-	Note         string `json:"note,omitempty"`
+	Irreversible bool `json:"irreversible,omitempty"`
+	// Undo, on a step, is the call that takes it back.
+	Undo *Compensation `json:"undo,omitempty"`
+	// Undoes, on an undo record, is the step it takes back.
+	Undoes int64  `json:"undoes,omitempty"`
+	Note   string `json:"note,omitempty"`
 	// Sealed holds an encrypted store's private fields, sealed.
 	Sealed []byte `json:"sealed,omitempty"`
 }
@@ -85,7 +101,7 @@ func (e Record) check() error {
 		if !e.Before.IsZero() {
 			return errors.New("a snapshot record has no before")
 		}
-	case Step, Drift, Restore, Resume:
+	case Step, Drift, Restore, Resume, Undoing, Undo:
 		if e.Before.IsZero() {
 			return fmt.Errorf("a %s record needs a before", e.Kind)
 		}
@@ -94,6 +110,14 @@ func (e Record) check() error {
 	}
 	if e.After.IsZero() {
 		return errors.New("a record needs an after")
+	}
+	switch undo := e.Kind == Undoing || e.Kind == Undo; {
+	case undo && (e.Undoes < 1 || e.Undoes >= e.Seq):
+		return fmt.Errorf("an %s record must name an earlier step", e.Kind)
+	case !undo && e.Undoes != 0:
+		return fmt.Errorf("a %s record undoes nothing", e.Kind)
+	case e.Undo != nil && e.Kind != Step:
+		return fmt.Errorf("only a step has an undo, not a %s record", e.Kind)
 	}
 	return nil
 }
@@ -244,6 +268,9 @@ func (t *timeline) append(e Record) (Record, Hash, error) {
 	}
 	if err := e.check(); err != nil {
 		return e, Hash{}, err
+	}
+	if e.Undoes != 0 && t.records[e.Undoes-1].Kind != Step {
+		return e, Hash{}, fmt.Errorf("record %d is a %s, and only a step can be undone", e.Undoes, t.records[e.Undoes-1].Kind)
 	}
 	// json.Marshal escapes newlines in strings, so a record is one line.
 	body, err := json.Marshal(e)

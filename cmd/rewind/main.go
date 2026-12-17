@@ -283,6 +283,12 @@ func log(dir string) error {
 		if r.Irreversible {
 			line += "  (irreversible)"
 		}
+		if r.Undo != nil {
+			line += "  (undo: " + r.Undo.Tool + ")"
+		}
+		if r.Undoes != 0 {
+			line += fmt.Sprintf("  (undoes %d)", r.Undoes)
+		}
 		for _, a := range r.Alarms {
 			line += fmt.Sprintf("  ALARM %s: %s", a.Act, a.Rule)
 		}
@@ -339,8 +345,13 @@ func show(dir string, args []string) error {
 		}
 	}
 	field("tool", r.Tool)
-	if run, use, ok := strings.Cut(r.CallKey, "/"); ok {
+	if run, use, ok := strings.Cut(r.CallKey, "/"); ok && r.Kind == store.Step {
 		field("call", fmt.Sprintf("%s (WAYNE run %s, tool use %s)", r.CallKey, run, use))
+	} else {
+		field("call", r.CallKey)
+	}
+	if r.Undoes != 0 {
+		field("undoes", fmt.Sprintf("record %d", r.Undoes))
 	}
 	if !r.Input.IsZero() {
 		in, err := st.Get(r.Input)
@@ -363,6 +374,9 @@ func show(dir string, args []string) error {
 	field("changes", counts(r.Changed))
 	if r.Irreversible {
 		field("note", "this call acted outside the workspace; no restore takes it back")
+	}
+	if r.Undo != nil {
+		field("undo", r.Undo.Tool+" "+string(r.Undo.Input))
 	}
 	for _, a := range r.Alarms {
 		field("ALARM", fmt.Sprintf("%s (%s): %s %s", a.Rule, a.Act, a.Detail, strings.Join(a.Paths, " ")))
@@ -491,6 +505,22 @@ func restoreCmd(dir string, args []string) error {
 	for _, x := range r.Irreversible {
 		fmt.Println(clean(fmt.Sprintf("  NOT UNDONE record %d: %s acted outside the workspace", x.Seq, x.Tool)))
 	}
+	for _, u := range r.Undos {
+		state := u.Skipped
+		switch {
+		case u.Ran:
+			state = "undone"
+		case u.Error != "":
+			state = "failed: " + u.Error
+		}
+		if u.Unsure {
+			state += " (an earlier try may have run)"
+		}
+		fmt.Println(clean(fmt.Sprintf("  UNDO     record %d: %s %s: %s", u.Step.Seq, u.Tool, u.Input, state)))
+	}
+	if len(r.Undos) > 0 {
+		fmt.Println("  undos run only where the agent's tools are: restore from the agent's host to take these back")
+	}
 	switch {
 	case err != nil && r.Record.Seq == 0:
 		return err
@@ -499,7 +529,7 @@ func restoreCmd(dir string, args []string) error {
 	case *dry:
 		fmt.Printf("dry run: %d changes planned, nothing done\n", len(r.Plan.Actions))
 	case len(r.Plan.Actions) == 0 && len(r.Plan.Conflicts) == 0:
-		fmt.Printf("record %d: already %s, nothing to do\n", r.Record.Seq, to)
+		fmt.Printf("record %d: the files are already as %s\n", r.Record.Seq, to)
 	default:
 		fmt.Printf("record %d: %s, checked by hash\n", r.Record.Seq, clean(r.Record.Note))
 	}

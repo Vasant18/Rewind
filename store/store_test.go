@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -268,6 +269,11 @@ func TestAppendRefusesRecordsAheadOfTheirData(t *testing.T) {
 		"snapshot, before": {Kind: Snapshot, Before: a, After: a},
 		"no after":         {Kind: Snapshot},
 		"unknown kind":     {Kind: "oops", After: a},
+		"undoes nothing":   {Kind: Undo, Before: a, After: a},
+		"undoes itself":    {Kind: Undoing, Before: a, After: a, Undoes: 1},
+		"undoes a later":   {Kind: Undo, Before: a, After: a, Undoes: 5},
+		"a drift undoes":   {Kind: Drift, Before: a, After: a, Undoes: 1},
+		"a drift's undo":   {Kind: Drift, Before: a, After: a, Undo: &Compensation{Tool: "t", Input: []byte(`{}`)}},
 	} {
 		if _, _, err := s.Append(r); err == nil {
 			t.Errorf("%s: appended", what)
@@ -275,6 +281,28 @@ func TestAppendRefusesRecordsAheadOfTheirData(t *testing.T) {
 	}
 	if len(s.Records()) != 0 {
 		t.Fatal("a refused record was kept")
+	}
+}
+
+func TestOnlyAStepCanBeUndone(t *testing.T) {
+	dir, lines := threeRecords(t)
+	s := open(t, dir)
+	a := s.Records()[0].After
+	if _, _, err := s.Append(Record{Kind: Undo, Before: a, After: a, Undoes: 1}); err == nil || !strings.Contains(err.Error(), "only a step can be undone") {
+		t.Fatalf("an undo of a snapshot: %v", err)
+	}
+	s.Close()
+	// Written by hand, with the chain intact, it is still found.
+	prev, _, _ := bytes.Cut(lines[2], []byte(" "))
+	body := fmt.Appendf(nil, `{"seq":4,"prev":%q,"time":"2026-12-17T00:00:00Z","kind":"undo","before":%q,"after":%q,"undoes":1}`, prev, a, a)
+	f, err := os.OpenFile(filepath.Join(dir, timelineFile), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(f, "%s %s\n", Sum(body), body)
+	f.Close()
+	if r, _ := Verify(dir); r.OK() || !strings.Contains(strings.Join(r.Problems, ";"), "record 4 undoes record 1, which is a snapshot") {
+		t.Fatalf("verify: %+v", r)
 	}
 }
 

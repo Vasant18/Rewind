@@ -1,13 +1,17 @@
 package rewind
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/Vasant18/rewind/restore"
 	"github.com/Vasant18/rewind/store"
+	"github.com/Vasant18/wayne/tool"
 )
 
 // Point names a recorded state: the workspace just before record Seq, or
@@ -39,6 +43,26 @@ type RestoreOptions struct {
 	Force bool
 	// DryRun plans and changes nothing.
 	DryRun bool
+	// Approve is asked before each undo runs, newest first, and only true
+	// runs it. Nil runs none: they are listed, not run.
+	Approve func(ctx context.Context, u UndoCall) bool
+}
+
+// UndoCall is the undo of a step since the restore point: what the restore
+// found, and what it did.
+type UndoCall struct {
+	Step  store.Record // the call to take back
+	Tool  string
+	Input json.RawMessage
+	// Failed is why the last try failed. Unsure means a try began and was
+	// never recorded as ending: it may have run.
+	Failed string
+	Unsure bool
+	// Ran means this restore ran it and it worked, Error that it ran and
+	// failed, and Skipped why it was not run.
+	Ran     bool
+	Error   string
+	Skipped string
 }
 
 // Restored is what a restore planned and did.
@@ -48,12 +72,23 @@ type Restored struct {
 	// Irreversible are the steps since the point that did something no
 	// restore can take back.
 	Irreversible []store.Record
+	// Undos are the steps since the point that have an undo not yet run,
+	// newest first.
+	Undos []UndoCall
 }
 
 // Restore puts the workspace back to a recorded point and checks the
 // result against the plan by hash. The restore is recorded too, so it can
 // itself be undone.
+//
+// Steps since the point that acted outside the workspace and have an undo
+// are taken back first, newest first, each as Approve allows.
 func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
+	return r.RestoreContext(context.Background(), to, opt)
+}
+
+// RestoreContext is Restore, with the context its undos run in.
+func (r *Recorder) RestoreContext(ctx context.Context, to Point, opt RestoreOptions) (Restored, error) {
 	r.turn <- struct{}{}
 	defer func() { <-r.turn }()
 	var out Restored
@@ -77,6 +112,21 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 			return out, err
 		}
 		pending = false
+	}
+	out.Undos = r.undos(to)
+	var undoErr error
+	if opt.DryRun {
+		for i := range out.Undos {
+			out.Undos[i].Skipped = "dry run"
+		}
+	} else if len(out.Undos) > 0 {
+		undoErr = r.runUndos(ctx, out.Undos, opt.Approve)
+		if err := r.Err(); err != nil {
+			return out, err
+		}
+		if now, err = r.sn.Snapshot(); err != nil {
+			return out, err
+		}
 	}
 	var scope *restore.Scope
 	if opt.OnlyAgent {
@@ -115,7 +165,7 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 	if checkErr == nil {
 		checkErr = r.check(out.Plan, after.Root)
 	}
-	rec := store.Record{Kind: store.Restore, Before: now.Root, After: after.Root, Note: note(to, opt, out.Plan)}
+	rec := store.Record{Kind: store.Restore, Before: now.Root, After: after.Root, Note: note(to, opt, out)}
 	if checkErr != nil {
 		rec.Error = checkErr.Error()
 	}
@@ -127,7 +177,123 @@ func (r *Recorder) Restore(to Point, opt RestoreOptions) (Restored, error) {
 	}
 	r.last = after.Root
 	out.Record = rec
-	return out, checkErr
+	return out, errors.Join(undoErr, checkErr)
+}
+
+// undos are the undos of the steps since the point that have not been
+// taken back, newest first.
+func (r *Recorder) undos(to Point) []UndoCall {
+	rs := r.st.Records()
+	var out []UndoCall
+	for _, step := range slices.Backward(r.since(to)) {
+		if step.Kind != store.Step || step.Undo == nil {
+			continue
+		}
+		u := UndoCall{Step: step, Tool: step.Undo.Tool, Input: step.Undo.Input}
+		done := false
+		for _, rec := range rs[step.Seq:] {
+			switch {
+			case rec.Undoes != step.Seq:
+			case rec.Kind == store.Undoing:
+				u.Unsure = true
+			case rec.Kind == store.Undo:
+				u.Unsure, u.Failed, done = false, rec.Error, rec.Error == ""
+			}
+		}
+		if !done {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// runUndos runs the undos a person approves, newest first, and stops at the
+// first that fails: an older call's undo may need the newer one done.
+func (r *Recorder) runUndos(ctx context.Context, us []UndoCall, approve func(context.Context, UndoCall) bool) error {
+	var failed error
+	for i := range us {
+		u := &us[i]
+		want, ok := r.opt.Undo[u.Step.Tool]
+		switch {
+		case failed != nil:
+			u.Skipped = "not run: a newer call's undo failed first"
+		case !ok:
+			u.Skipped = fmt.Sprintf("not run: nothing here takes back %s", u.Step.Tool)
+		case want.By.Info().Name != u.Tool:
+			// The tool comes from the host, never from the record: a record
+			// naming another was altered, or the host changed since.
+			u.Skipped = fmt.Sprintf("not run: the record names %s, but %s takes back %s here", u.Tool, want.By.Info().Name, u.Step.Tool)
+		case approve == nil:
+			u.Skipped = "not run: nobody was asked to approve it"
+		case !approve(ctx, *u):
+			u.Skipped = "not approved"
+		default:
+			runErr, err := r.undo(ctx, u, want.By)
+			if err != nil {
+				return err
+			}
+			if runErr != nil {
+				u.Error = runErr.Error()
+				failed = fmt.Errorf("the undo of record %d failed: %w", u.Step.Seq, runErr)
+			} else {
+				u.Ran = true
+			}
+		}
+	}
+	return failed
+}
+
+// undo runs one undo between two records. The first is written before the
+// call, so a crash during it leaves the undo marked as one that may have
+// run, not as one never tried.
+func (r *Recorder) undo(ctx context.Context, u *UndoCall, by tool.Tool) (runErr, err error) {
+	key := "undo/" + u.Step.CallKey
+	if u.Step.CallKey == "" {
+		key = fmt.Sprintf("undo/record-%d", u.Step.Seq)
+	}
+	now, err := r.sn.Snapshot()
+	if err == nil {
+		err = r.drift(now, "changed outside the agent", true)
+	}
+	var in store.Hash
+	if err == nil {
+		in, err = r.st.Put(u.Input)
+	}
+	rec := store.Record{Kind: store.Undoing, CallKey: key, Tool: u.Tool, Input: in, Undoes: u.Step.Seq, Before: r.last, After: r.last}
+	if err == nil {
+		_, _, err = r.append(rec)
+	}
+	if err != nil {
+		return nil, r.stop(fmt.Errorf("the undo of record %d could not be recorded: %w", u.Step.Seq, err))
+	}
+
+	out, runErr := by.Run(tool.WithCallKey(ctx, key), u.Input)
+
+	rec.Kind, rec.Note = store.Undo, firstLine(out, 200)
+	if runErr != nil {
+		rec.Error = runErr.Error()
+	}
+	after, err := r.sn.Snapshot()
+	if err == nil {
+		rec.After = after.Root
+		rec, err = r.changed(r.record(rec, after))
+	}
+	if err == nil {
+		_, _, err = r.append(rec)
+	}
+	if err != nil {
+		return runErr, r.stop(fmt.Errorf("the undo of record %d ran but was not recorded: %w", u.Step.Seq, err))
+	}
+	r.last = after.Root
+	return runErr, nil
+}
+
+func firstLine(s string, n int) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if len(s) > n {
+		s = s[:n] + "..."
+	}
+	return s
 }
 
 func (r *Recorder) point(to Point) (store.Hash, error) {
@@ -166,7 +332,7 @@ func (r *Recorder) scope(to Point) (*restore.Scope, error) {
 			return nil, err
 		}
 		into := s.Outside
-		if rec.Kind == store.Step { // resumes and refused calls change nothing
+		if rec.Kind == store.Step || rec.Kind == store.Undo { // resumes and refused calls change nothing
 			into = s.Agent
 		}
 		for _, c := range cs {
@@ -226,13 +392,28 @@ func under(set map[string]bool, p string) bool {
 	return false
 }
 
-func note(to Point, opt RestoreOptions, pl restore.Plan) string {
+func note(to Point, opt RestoreOptions, out Restored) string {
 	n := "restored to " + to.String()
 	if opt.OnlyAgent {
 		n += ", agent changes only"
 	}
-	if k := len(pl.Conflicts); k > 0 {
+	if k := len(out.Plan.Conflicts); k > 0 {
 		n += fmt.Sprintf(", %d conflicts left", k)
+	}
+	ran := 0
+	for _, u := range out.Undos {
+		if u.Ran {
+			ran++
+		}
+	}
+	if ran > 0 {
+		n += fmt.Sprintf(", %d undone", ran)
+	}
+	switch k := len(out.Undos) - ran; {
+	case k == 1:
+		n += ", 1 undo not run"
+	case k > 1:
+		n += fmt.Sprintf(", %d undos not run", k)
 	}
 	return n
 }

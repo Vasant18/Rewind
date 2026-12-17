@@ -76,6 +76,42 @@ func step(t *testing.T, rec *rewind.Recorder, fn func()) error {
 	return err
 }
 
+// An undo crosses the vault and back: the step keeps it, the restore runs
+// it, and the vault's store records both.
+func TestAnUndoGoesThroughTheVault(t *testing.T) {
+	socket, _ := serve(t)
+	ws := workspace(t)
+	st, err := Open(socket, ws, true)
+	must(t, err)
+	defer st.Close()
+	type in struct {
+		ID string `json:"id"`
+	}
+	var closed []string
+	closer := tool.New("close_ticket", "closes a ticket", func(_ context.Context, x in) (string, error) {
+		closed = append(closed, x.ID)
+		return "closed", nil
+	})
+	rec, err := rewind.New(ws, st, rewind.Options{Detect: &detect.Config{}, Undo: map[string]rewind.Undo{"open_ticket": {By: closer,
+		Input: func(json.RawMessage, string, error) (json.RawMessage, error) { return []byte(`{"id":"TCK-9"}`), nil }}}})
+	must(t, err)
+	defer rec.Close()
+	opener := tool.New("open_ticket", "opens a ticket", func(context.Context, struct{}) (string, error) { return "opened", nil })
+	_, err = rec.Wrap(opener)[0].Run(tool.WithCallKey(context.Background(), "run/t1"), json.RawMessage(`{}`))
+	must(t, err)
+	if u := st.Records()[1].Undo; u == nil || u.Tool != "close_ticket" || string(u.Input) != `{"id":"TCK-9"}` {
+		t.Fatalf("the step's undo after the vault: %+v", u)
+	}
+	r, err := rec.Restore(rewind.Before(2), rewind.RestoreOptions{Approve: func(context.Context, rewind.UndoCall) bool { return true }})
+	must(t, err)
+	if !r.Undos[0].Ran || len(closed) != 1 || closed[0] != "TCK-9" {
+		t.Fatalf("undos %+v, closed %q", r.Undos, closed)
+	}
+	if rs := st.Records(); rs[3].Kind != store.Undo || rs[3].Undoes != 2 {
+		t.Fatalf("the undo record after the vault: %+v", rs[3])
+	}
+}
+
 func TestARecorderWorksThroughTheVault(t *testing.T) {
 	socket, root := serve(t)
 	ws := workspace(t)

@@ -17,6 +17,7 @@
 package rewind
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,10 @@ type Options struct {
 	// Irreversible names tools whose effects outside the workspace, such
 	// as a sent message, no restore can take back.
 	Irreversible []string
+	// Undo says, for tools whose effects outside the workspace can be taken
+	// back, how to take back each call. A restore runs an undo only when a
+	// person approves it.
+	Undo map[string]Undo
 	// Anchor sends each record's hash, as it is written, to a VEIL control
 	// plane, which keeps it where the store cannot reach. Recording stops
 	// if the control plane holds another history for this store, or has
@@ -61,6 +66,18 @@ type Options struct {
 	Anchor    *anchor.Client
 	AnchorLag int
 }
+
+// Undo takes back a tool's calls. By is the tool that does it; Input builds
+// By's input from a call's input, output and error, and nil means the call
+// left nothing to take back. Both are the host's: the agent controls only
+// what Input reads, and a person sees the call before it runs.
+type Undo struct {
+	By    tool.Tool
+	Input func(in json.RawMessage, out string, err error) (json.RawMessage, error)
+}
+
+// maxUndoInput bounds an undo's input, which its record holds whole.
+const maxUndoInput = 16 << 10
 
 // Paused is what Ask is shown.
 type Paused struct {
@@ -91,6 +108,11 @@ type Recorder struct {
 // New starts recording the workspace into st. It takes a first snapshot: a
 // workspace that changed since the store last saw it gets a drift record.
 func New(workspace string, st *store.Store, opt Options) (*Recorder, error) {
+	for name, u := range opt.Undo {
+		if u.By == nil || u.Input == nil {
+			return nil, fmt.Errorf("the undo of %s needs a tool and a way to build its input", name)
+		}
+	}
 	sn, err := snap.New(workspace, st, snap.Options{Exclude: opt.Exclude})
 	if err != nil {
 		return nil, err
@@ -448,6 +470,7 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 	if ctx.Err() != nil {
 		rec.Note = "the engine stopped waiting before the call ended"
 	}
+	r.compensation(&rec, input, out, runErr)
 	// What a call returns can carry a canary as well as what it reads.
 	withheld := r.det.Output(out + "\n" + errText(runErr))
 	if len(withheld) > 0 {
@@ -476,6 +499,45 @@ func (r *Recorder) call(ctx context.Context, t tool.Tool, input json.RawMessage)
 	r.last = rec.After
 	r.halt(rec.Alarms, true)
 	return out, runErr
+}
+
+// compensation gives a step its undo. A call whose undo cannot be built
+// is kept as irreversible, so a restore says it was not taken back.
+func (r *Recorder) compensation(rec *store.Record, input json.RawMessage, out string, runErr error) {
+	u, ok := r.opt.Undo[rec.Tool]
+	if !ok {
+		return
+	}
+	in, err := build(u, input, out, runErr)
+	var buf bytes.Buffer
+	switch {
+	case err != nil:
+		err = fmt.Errorf("no undo: %w", err)
+	case in == nil:
+		return
+	case len(in) > maxUndoInput:
+		err = fmt.Errorf("no undo: its input is %d bytes, more than %d", len(in), maxUndoInput)
+	case json.Compact(&buf, in) != nil:
+		err = errors.New("no undo: its input is not JSON")
+	}
+	if err != nil {
+		rec.Irreversible = true
+		rec.Note = strings.TrimPrefix(rec.Note+"; "+err.Error(), "; ")
+		return
+	}
+	rec.Undo = &store.Compensation{Tool: u.By.Info().Name, Input: buf.Bytes()}
+	rec.Irreversible = false
+}
+
+// build runs the host's Input. The call has already run, so a panic in it
+// must not lose the call's record.
+func build(u Undo, input json.RawMessage, out string, runErr error) (in json.RawMessage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			in, err = nil, fmt.Errorf("building it panicked: %v", p)
+		}
+	}()
+	return u.Input(input, out, runErr)
 }
 
 // drift records a change made since the last record, if there was one,

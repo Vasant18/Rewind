@@ -20,7 +20,7 @@ The design, milestones and rogue-agent eval plan are in
 | M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
 | M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
 | M6 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
-| Later | A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL | done |
+| Later | A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL; undos for what left the workspace | done |
 
 ## Recording an agent
 
@@ -85,7 +85,8 @@ steps, so damage spread one file per call still adds up.
   restarting the agent does not lift one.
 - **Irreversible tools.** Tools named in `Options.Irreversible`, such as
   sending mail, are marked on their steps. A restore lists them as not
-  undone.
+  undone. A tool whose calls can be taken back gets an undo instead; see
+  [Taking back what left the workspace](#taking-back-what-left-the-workspace).
 
 `rewind-demo -rogue` shows it: a scripted agent encrypts five documents one
 per call, as base64 through `write_file`. Rewind stops it on the third,
@@ -366,6 +367,54 @@ rewind restore -before 14 -only-agent    # only what agent steps changed since; 
   also mix random edits from outside the agent between steps, and check that
   `-only-agent` keeps them.
 
+## Taking back what left the workspace
+
+Files can be put back; a ticket the agent opened, or a comment it posted,
+cannot. For tools like those, the host says how each call is taken back:
+
+```go
+rec, _ := rewind.New(ws, st, rewind.Options{Undo: map[string]rewind.Undo{
+	"create_ticket": {By: closeTicket, Input: func(in json.RawMessage, out string, err error) (json.RawMessage, error) {
+		id, ok := strings.CutPrefix(out, "created ")
+		if err != nil || !ok {
+			return nil, nil // nothing was created
+		}
+		return json.Marshal(map[string]string{"id": id})
+	}},
+}})
+r, err := rec.Restore(rewind.Before(2), rewind.RestoreOptions{Approve: ask})
+```
+
+- **Each step records its undo**: the tool and its exact input, built from
+  the call's own input and output. In an encrypted store it is sealed with
+  the rest of the record.
+- **A restore runs the undos first, newest first,** then puts back the files.
+  Each undo runs only if `Approve` says yes. With no `Approve`, or in a dry
+  run, they are listed and none runs.
+- **An undo runs once.** It is written as two records: `undoing` before the
+  call, `undo` after it, with its error and what it changed in the
+  workspace. A crash between the two leaves the undo marked as one that may
+  have run. It is not run again unless a person, told so, approves.
+- **A failed undo stops the older ones,** which may need it done first. The
+  files are restored anyway. A ticket a person already closed is one way an
+  undo fails; declining it on the next restore lets the older undos run.
+- **The undo tool is the host's, never the record's.** At restore time the
+  record must name the tool the host gives for that call's tool, or it is not
+  run: a record changed to call something worse is refused. The input comes
+  from the record, which is why a person sees it before it runs. In an
+  encrypted store an edited input does not open, and an anchored store
+  catches the rewrite.
+- **An undo that cannot be built is not silently lost.** If `Input` fails
+  or panics, or gives more than 16 KiB or something that is not JSON, the
+  step is marked irreversible and a restore lists it as not undone.
+- **Undos run where the agent's tools are.** The `rewind` command has no
+  tools, so `rewind restore` lists the undos and runs none; restore from the
+  agent's host to take them back.
+
+`rewind-demo -tickets` shows it: the agent opens a ticket and edits the
+README, and the demo restores to before the ticket, asking on the terminal
+before it closes it.
+
 ## The store
 
 - **Chunks.** Files are split where their content says (FastCDC, 16 KiB
@@ -409,6 +458,15 @@ export REWIND_STORE=/tmp/demo-store   # outside the workspace; Rewind refuses ot
 ./rewind snapshot /tmp/demo-ws   # a change by hand since is recorded as drift
 ./rewind restore -before 2 -only-agent -dry-run
 ./rewind restore -before 2 -only-agent
+```
+
+`rewind-demo -tickets` has the agent open a ticket too, and asks before the
+restore closes it:
+
+```
+rm -rf /tmp/demo-store /tmp/demo-ws
+./rewind-demo -tickets /tmp/demo-ws
+./rewind log             # the ticket's step, its undo, and the restore
 ```
 
 ## Numbers
