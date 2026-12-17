@@ -252,9 +252,12 @@ It is built like VEIL's attack suite:
   a 4 KiB block, which is about 60% overhead on a store of small source
   files.
 
-- **Encryption at rest:** per-store data key, AES-256-GCM on chunks, the key
-  wrapped with hybrid X25519 + ML-KEM-768. This overlaps the planned PQC work
-  for VEIL.
+- **Encryption at rest (done):**
+  - a per-store data key, wrapped with HPKE and X-Wing (ML-KEM-768 + X25519);
+  - objects named by HMAC and sealed with AES-256-GCM;
+  - records sealed apart from the fields their chain needs.
+
+  See the README.
 - **Head hashes shipped elsewhere,** such as VEIL's control plane, as an
   outside anchor for the chain. (A store run by its own process and user is
   done: the vault and rewindd.)

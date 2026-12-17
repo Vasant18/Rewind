@@ -75,6 +75,8 @@ type Record struct {
 	// sending a message, that no restore can take back.
 	Irreversible bool   `json:"irreversible,omitempty"`
 	Note         string `json:"note,omitempty"`
+	// Sealed holds an encrypted store's private fields, sealed.
+	Sealed []byte `json:"sealed,omitempty"`
 }
 
 func (e Record) check() error {

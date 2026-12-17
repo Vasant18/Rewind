@@ -33,7 +33,7 @@ import (
 	"github.com/Vasant18/wayne/tool"
 )
 
-var useVault bool
+var useVault, encrypt bool
 
 var skip = []string{".git", "target", "node_modules", "bin", "models", "dist", "build"}
 
@@ -42,6 +42,7 @@ func main() {
 	steps := flag.Int("steps", 1000, "how many steps to record")
 	prof := flag.String("cpuprofile", "", "write a CPU profile to `FILE`")
 	flag.BoolVar(&useVault, "vault", false, "keep the store in a vault, served in this process")
+	flag.BoolVar(&encrypt, "encrypt", false, "encrypt the store to a fresh key")
 	flag.Parse()
 	if *prof != "" {
 		f, err := os.Create(*prof)
@@ -79,6 +80,15 @@ func bench(src string, steps int) error {
 		return err
 	}
 	defer st.Close()
+	if encrypt {
+		k, err := store.NewKey()
+		if err == nil {
+			err = st.Encrypt(k.PublicKey())
+		}
+		if err != nil {
+			return err
+		}
+	}
 	began := time.Now()
 	cfg := detect.Defaults()
 	rec, err := rewind.New(ws, st, rewind.Options{Detect: &cfg})

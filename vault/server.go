@@ -327,26 +327,36 @@ func (v *Vault) writer() (*store.Store, error) {
 	return st, err
 }
 
-// Put adds an object and returns its name.
-func (v *Vault) Put(data []byte, h *store.Hash) error {
+// PutArgs add an object under its name.
+type PutArgs struct {
+	Name store.Hash
+	Data []byte
+}
+
+// Put adds an object. The vault never holds an encrypted store's key, so
+// it keeps what it is given; a plaintext store's objects must hash to
+// their names.
+func (v *Vault) Put(a PutArgs, _ *struct{}) error {
 	st, err := v.writer()
 	if err != nil {
 		return err
 	}
-	if len(data) > MaxObject {
-		return fmt.Errorf("object of %d bytes: the vault takes up to %d", len(data), MaxObject)
+	if len(a.Data) > MaxObject {
+		return fmt.Errorf("object of %d bytes: the vault takes up to %d", len(a.Data), MaxObject)
 	}
-	*h, err = st.Put(data)
-	return err
+	if !st.Encrypted() && store.Sum(a.Data) != a.Name {
+		return errors.New("the object does not hash to its name")
+	}
+	return st.Backend.Put(a.Name, a.Data)
 }
 
-// Get reads an object, checked against its name.
+// Get reads an object as it was put; the client checks it.
 func (v *Vault) Get(h store.Hash, data *[]byte) error {
 	st, err := v.reader()
 	if err != nil {
 		return err
 	}
-	*data, err = st.Get(h)
+	*data, err = st.Backend.Get(h)
 	return err
 }
 
@@ -382,7 +392,7 @@ func (v *Vault) Append(rec store.Record, out *Appended) error {
 	if err != nil {
 		return err
 	}
-	out.Record, out.Hash, err = st.Append(rec)
+	out.Record, out.Hash, err = st.Backend.Append(rec)
 	return err
 }
 
@@ -392,7 +402,7 @@ func (v *Vault) Records(from int, out *[]store.Record) error {
 	if err != nil {
 		return err
 	}
-	rs := st.Records()
+	rs := st.Backend.Records()
 	if from < 0 || from > len(rs) {
 		return fmt.Errorf("from %d: there are %d records", from, len(rs))
 	}
@@ -424,7 +434,7 @@ func (v *Vault) Index(key string, b *[]byte) error {
 	if err != nil {
 		return err
 	}
-	*b, err = st.Index(key)
+	*b, err = st.Backend.Index(key)
 	return err
 }
 
@@ -444,7 +454,29 @@ func (v *Vault) SetIndex(a IndexArgs, _ *struct{}) error {
 	if len(a.Data) > MaxObject {
 		return errors.New("stat cache too large")
 	}
-	return st.SetIndex(a.Key, a.Data)
+	return st.Backend.SetIndex(a.Key, a.Data)
+}
+
+// Keys reads an encrypted store's sealed data key.
+func (v *Vault) Keys(_ struct{}, b *[]byte) error {
+	st, err := v.reader()
+	if err != nil {
+		return err
+	}
+	*b, err = st.Backend.Keys()
+	return err
+}
+
+// SetKeys makes a new, empty store encrypted.
+func (v *Vault) SetKeys(b []byte, _ *struct{}) error {
+	st, err := v.writer()
+	if err != nil {
+		return err
+	}
+	if len(b) > 1<<20 {
+		return errors.New("keys too large")
+	}
+	return st.Backend.SetKeys(b)
 }
 
 // Verify checks the whole store.
@@ -453,6 +485,6 @@ func (v *Vault) Verify(_ struct{}, r *store.Report) error {
 	if err != nil {
 		return err
 	}
-	*r, err = st.Verify()
+	*r, err = st.Backend.Verify()
 	return err
 }

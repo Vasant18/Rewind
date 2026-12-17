@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"errors"
 	"fmt"
 	"net/rpc"
 	"path/filepath"
@@ -63,27 +62,24 @@ func (r *remote) Has(h store.Hash) bool {
 	return r.call("Has", h, &ok) == nil && ok
 }
 
-func (r *remote) Put(data []byte) (store.Hash, error) {
-	var h store.Hash
-	err := r.call("Put", data, &h)
-	// The vault named it; the name must be the bytes' own.
-	if err == nil && h != store.Sum(data) {
-		err = errors.New("vault: the stored object came back under another name")
-	}
-	return h, err
+func (r *remote) Put(name store.Hash, data []byte) error {
+	return r.call("Put", PutArgs{Name: name, Data: data}, &struct{}{})
 }
 
+// Get returns the bytes as the vault keeps them; the Store checks them.
 func (r *remote) Get(h store.Hash) ([]byte, error) {
 	var b []byte
-	if err := r.call("Get", h, &b); err != nil {
-		return nil, err
-	}
-	// Checked here too: the bytes crossed a socket.
-	if store.Sum(b) != h {
-		return nil, &store.CorruptError{Hash: h}
-	}
-	return b, nil
+	err := r.call("Get", h, &b)
+	return b, err
 }
+
+func (r *remote) Keys() ([]byte, error) {
+	var b []byte
+	err := r.call("Keys", struct{}{}, &b)
+	return b, err
+}
+
+func (r *remote) SetKeys(b []byte) error { return r.call("SetKeys", b, &struct{}{}) }
 
 func (r *remote) Size(h store.Hash) (int64, error) {
 	var n int64

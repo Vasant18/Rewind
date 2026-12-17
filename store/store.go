@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 const (
@@ -28,10 +29,19 @@ const (
 
 // Store is an open store: on this machine, or reached through a vault
 // that runs as another user (see the vault package). The two behave the
-// same; only where the bytes live differs.
-type Store struct{ Backend }
+// same; only where the bytes live differs. Naming objects, checking them
+// and, for an encrypted store, sealing them all happen here, so a backend
+// holds bytes it need not understand.
+type Store struct {
+	Backend
+	seal *sealer // set once an encrypted store is unlocked
 
-// Backend is where a store's objects, timeline and stat cache live.
+	mu     sync.Mutex
+	opened []Record // records with their sealed parts opened
+}
+
+// Backend is where a store's objects, timeline and stat cache live. It
+// keeps bytes under the names it is given.
 type Backend interface {
 	// Describe says where the store is, for people.
 	Describe() string
@@ -39,12 +49,17 @@ type Backend interface {
 	// reached through a vault.
 	Local() string
 	Has(h Hash) bool
-	Put(data []byte) (Hash, error)
-	Get(h Hash) ([]byte, error)
+	// Put keeps data under name; Get returns it as it was put.
+	Put(name Hash, data []byte) error
+	Get(name Hash) ([]byte, error)
 	Size(h Hash) (int64, error)
 	Append(e Record) (Record, Hash, error)
 	Records() []Record
 	Head() Hash
+	// Keys and SetKeys keep an encrypted store's sealed data key. SetKeys
+	// works once, on an empty store.
+	Keys() ([]byte, error)
+	SetKeys(b []byte) error
 	Bind(workspace string) error
 	Workspace() string
 	// Index and SetIndex keep a snapshotter's stat cache. It lives with
@@ -107,7 +122,7 @@ func Open(dir string) (*Store, error) {
 		lf.Close()
 		return nil, fmt.Errorf("store %s: %w", abs, err)
 	}
-	return &Store{&files{dir: abs, lock: lf, tl: tl}}, nil
+	return &Store{Backend: &files{dir: abs, lock: lf, tl: tl}}, nil
 }
 
 // Dir is the store's directory, or a description of where it is when it is
@@ -142,38 +157,36 @@ func (s *files) Has(h Hash) bool {
 	return err == nil
 }
 
-// Put stores data and returns its hash. Storing the same bytes twice keeps
-// one copy.
-func (s *files) Put(data []byte) (Hash, error) {
-	h := Sum(data)
+// Put keeps data under name. Putting a name twice keeps the first.
+func (s *files) Put(h Hash, data []byte) error {
 	p := objectPath(s.dir, h)
 	if _, err := os.Lstat(p); err == nil {
-		return h, nil
+		return nil
 	}
 	shard := filepath.Dir(p)
 	if _, err := os.Lstat(shard); errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(shard, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return h, err
+			return err
 		}
 		if err := fsyncDir(filepath.Dir(shard)); err != nil {
-			return h, err
+			return err
 		}
 	}
 	tmp, err := s.writeTemp(data)
 	if err != nil {
-		return h, err
+		return err
 	}
 	defer os.Remove(tmp)
 	if err := fail("object.link"); err != nil {
-		return h, err
+		return err
 	}
 	if err := os.Link(tmp, p); err != nil && !errors.Is(err, fs.ErrExist) {
-		return h, err
+		return err
 	}
 	if err := fail("object.syncdir"); err != nil {
-		return h, err
+		return err
 	}
-	return h, fsyncDir(shard)
+	return fsyncDir(shard)
 }
 
 func (s *files) writeTemp(data []byte) (string, error) {
@@ -217,9 +230,10 @@ func (s *files) Size(h Hash) (int64, error) {
 	return info.Size(), nil
 }
 
-// Get returns an object's bytes, checked against its name.
-func (s *files) Get(h Hash) ([]byte, error) { return get(s.dir, h) }
+// Get returns the bytes kept under a name.
+func (s *files) Get(h Hash) ([]byte, error) { return os.ReadFile(objectPath(s.dir, h)) }
 
+// get reads a plaintext store's object, checked against its name.
 func get(dir string, h Hash) ([]byte, error) {
 	b, err := os.ReadFile(objectPath(dir, h))
 	if err != nil {
@@ -229,6 +243,39 @@ func get(dir string, h Hash) ([]byte, error) {
 		return nil, &CorruptError{h}
 	}
 	return b, nil
+}
+
+// Put stores data and returns its name: its SHA-256, or in an encrypted
+// store a keyed hash, its contents sealed. Storing the same bytes twice
+// keeps one copy.
+func (s *Store) Put(data []byte) (Hash, error) {
+	if s.seal != nil {
+		h := s.seal.name(data)
+		return h, s.Backend.Put(h, s.seal.object(h, data))
+	}
+	if err := s.locked(); err != nil {
+		return Hash{}, err
+	}
+	h := Sum(data)
+	return h, s.Backend.Put(h, data)
+}
+
+// Get returns an object's bytes, checked against its name.
+func (s *Store) Get(h Hash) ([]byte, error) {
+	raw, err := s.Backend.Get(h)
+	if err != nil {
+		return nil, err
+	}
+	if s.seal != nil {
+		return s.seal.open(h, raw)
+	}
+	if err := s.locked(); err != nil {
+		return nil, err
+	}
+	if Sum(raw) != h {
+		return nil, &CorruptError{h}
+	}
+	return raw, nil
 }
 
 // PutFile splits r into chunks and stores them.

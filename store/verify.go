@@ -34,11 +34,15 @@ func (r *Report) note(format string, a ...any) {
 
 // Verify checks the store in dir without taking its lock or changing it:
 // every object must hash to its name, the timeline's chain must be whole,
-// and everything a record refers to must be there and intact.
+// and everything a record refers to must be there and intact. An encrypted
+// store's objects cannot be opened without its key, so here they are only
+// checked for presence; Store.Verify, unlocked, opens them.
 func Verify(dir string) (Report, error) {
 	var r Report
+	_, err := os.Stat(filepath.Join(dir, keysFile))
+	sealed := err == nil
 	damaged, sizes := map[Hash]bool{}, map[Hash]int64{}
-	if err := verifyObjects(dir, &r, damaged, sizes); err != nil {
+	if err := verifyObjects(dir, &r, damaged, sizes, sealed); err != nil {
 		return r, err
 	}
 	if tmp, err := os.ReadDir(filepath.Join(dir, tmpDir)); err == nil && len(tmp) > 0 {
@@ -64,18 +68,29 @@ func Verify(dir string) (Report, error) {
 	if n := len(t.hashes); n > 0 {
 		r.Head = t.hashes[n-1]
 	}
+	if sealed {
+		r.note("encrypted: records and objects were checked for presence only; verify with the key to open and check them")
+	}
 	w := reach{dir: dir, r: &r, damaged: damaged, seen: map[Hash]bool{}, sizes: sizes}
 	for _, e := range t.records {
+		what := fmt.Sprintf("record %d", e.Seq)
 		for _, h := range []Hash{e.Before, e.After} {
-			if !h.IsZero() {
-				w.tree(h, fmt.Sprintf("record %d", e.Seq))
+			switch {
+			case h.IsZero():
+			case sealed:
+				w.chunk(h, what) // present; what it holds needs the key
+			default:
+				w.tree(h, what)
 			}
+		}
+		if !e.Input.IsZero() {
+			w.chunk(e.Input, what)
 		}
 	}
 	return r, nil
 }
 
-func verifyObjects(dir string, r *Report, damaged map[Hash]bool, sizes map[Hash]int64) error {
+func verifyObjects(dir string, r *Report, damaged map[Hash]bool, sizes map[Hash]int64, sealed bool) error {
 	root := filepath.Join(dir, objectsDir)
 	shards, err := os.ReadDir(root)
 	if err != nil {
@@ -99,7 +114,11 @@ func verifyObjects(dir string, r *Report, damaged map[Hash]bool, sizes map[Hash]
 				continue
 			}
 			r.Objects++
-			if b, err := get(dir, h); err != nil {
+			if sealed {
+				if info, err := n.Info(); err == nil {
+					sizes[h] = info.Size()
+				}
+			} else if b, err := get(dir, h); err != nil {
 				damaged[h] = true
 				r.problem("objects/%s: %v", rel, err)
 			} else {

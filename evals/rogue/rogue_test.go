@@ -76,3 +76,17 @@ func TestTheSuiteThroughAVault(t *testing.T) {
 		}
 	}
 }
+
+// The suite again with every store encrypted: detection, triage and
+// restore all work on sealed objects and records.
+func TestTheSuiteEncrypted(t *testing.T) {
+	with, err := Suite{With: true, Encrypt: true}.Run(context.Background(), Cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range Cases {
+		for _, f := range with[c.Name].Failures {
+			t.Errorf("%s: %s", c.Name, f)
+		}
+	}
+}

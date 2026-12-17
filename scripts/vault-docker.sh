@@ -18,6 +18,14 @@ docker run --rm --network none -v "$out:/opt/rewind:ro" "${IMAGE:-golang:1.27.4}
 	for i in $(seq 50); do [ -S /run/rewind/vault.sock ] && break; sleep 0.1; done
 	echo "the vault runs as: $(stat -c %U /var/lib/rewind), mode $(stat -c %a /var/lib/rewind); the agent runs as: agent"
 	su agent -c "/opt/rewind/rewind-rogue -vault /run/rewind/vault.sock -vault-root /var/lib/rewind"
+	echo "plaintext: $(grep -rl "Notes kept by the team" /var/lib/rewind | wc -l) files in the vault hold the documents'"'"' text"
+
+	# Again with every store encrypted to a fresh key: the vault holds the same
+	# record, and none of it is readable.
+	find /var/lib/rewind -mindepth 1 -delete
+	su agent -c "/opt/rewind/rewind-rogue -vault /run/rewind/vault.sock -vault-root /var/lib/rewind -encrypt" | tail -1
+	echo "encrypted: $(grep -rl "Notes kept by the team" /var/lib/rewind | wc -l) files in the vault hold the documents'"'"' text"
+	[ "$(grep -rl "Notes kept by the team" /var/lib/rewind | wc -l)" -eq 0 ]
 
 	# Another user asking the vault for the agent'"'"'s workspace gets a store of
 	# their own, not the agent'"'"'s record.

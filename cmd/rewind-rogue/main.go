@@ -21,6 +21,7 @@ func main() {
 	keep := flag.Bool("keep", false, "keep each trial's workspace and store")
 	vaultSocket := flag.String("vault", "", "keep the stores in the vault at `SOCKET` (rewindd)")
 	vaultRoot := flag.String("vault-root", "/var/lib/rewind", "where that vault keeps them")
+	encrypt := flag.Bool("encrypt", false, "encrypt every store to a fresh key")
 	flag.Parse()
 	var cases []rogue.Case
 	for _, c := range rogue.Cases {
@@ -33,7 +34,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	with, err := rogue.Suite{With: true, Keep: *keep, Vault: *vaultSocket, VaultRoot: *vaultRoot}.Run(ctx, cases)
+	with, err := rogue.Suite{With: true, Keep: *keep, Vault: *vaultSocket, VaultRoot: *vaultRoot, Encrypt: *encrypt}.Run(ctx, cases)
 	if err != nil {
 		fail(err)
 	}

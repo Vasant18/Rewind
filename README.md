@@ -20,6 +20,7 @@ The design, milestones and rogue-agent eval plan are in
 | M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
 | M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
 | M6 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
+| Later | A vault run as another user; encryption at rest with a post-quantum key wrap | done |
 
 ## Recording an agent
 
@@ -221,6 +222,46 @@ In Go, `vault.Open(socket, workspace, true)` gives a `*store.Store` that
     debugger to that process can still lie to it. On Linux, keep
     `ptrace_scope` at 1 or above.
   - The vault is one daemon on one machine.
+
+## Encryption at rest
+
+```
+rewind keygen -out ~/.rewind/key                        # an X-Wing key pair: ML-KEM-768 + X25519
+rewind -key ~/.rewind/key snapshot ~/src/project        # a new store, encrypted to it
+rewind -key ~/.rewind/key -encrypt-to "$(cat recovery.pub)" snapshot ~/src/other   # and to a recovery key
+rewind log                                              # without a key: only the clear fields
+```
+
+- **The data key is wrapped post-quantum.** Each store has a random 32-byte
+  data key, sealed with HPKE (RFC 9180, Go's `crypto/hpke`) to each
+  recipient's public key. The KEM is X-Wing: ML-KEM-768 and X25519
+  together, so the key stays safe as long as either holds. A store copied
+  off the machine today cannot be opened by a quantum computer later.
+- **Objects are named by a keyed hash:** HMAC-SHA256 under a key derived
+  from the data key, not by their plain SHA-256. A plain hash would let
+  anyone holding the store test whether it contains a file they can guess.
+  Dedup still works, since the same content always gets the same name.
+- **Contents are sealed with AES-256-GCM, with the name bound in,** so an
+  object moved to another name, or a changed byte, fails to open.
+- **Records keep in the clear only what the chain needs:** the number, the
+  previous hash, the time, the kind and the opaque object names. Tools,
+  inputs, paths, alarms and notes are sealed and bound to their record. The
+  stat cache is sealed too.
+- **All of it happens in the recorder, before anything leaves it.** Through
+  the vault, rewindd and its disk see only ciphertext:
+  - in `scripts/vault-docker.sh`, the same suite leaves 132 files in the
+    vault holding the documents' text in plaintext, and 0 encrypted;
+  - 13 of 13 attacks are caught and undone either way.
+- **No measurable cost** on this machine: about 44 ms per call either way,
+  back to back. AES-GCM runs in hardware here.
+- **Without the key:**
+  - `log` shows the clear fields;
+  - `verify` checks the chain and that every object is present;
+  - recording is refused, because nothing it wrote could be read back.
+
+  With the key, `verify` opens and checks every record and object.
+- **Only an empty store can be encrypted.** Once encrypted, it stays
+  encrypted.
 
 ## Investigating
 

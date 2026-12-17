@@ -85,3 +85,42 @@ func indexKey(key string) error {
 	}
 	return nil
 }
+
+const keysFile = "keys"
+
+// Keys is the store's sealed data key, or nil for a store in plaintext.
+func (s *files) Keys() ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(s.dir, keysFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// SetKeys makes the store encrypted. Only an empty store can be: objects or
+// records already there were written in plaintext. The keys are linked into
+// place, which fails if there are keys already.
+func (s *files) SetKeys(b []byte) error {
+	if len(s.Records()) > 0 {
+		return errors.New("only an empty store can be encrypted: this one has records")
+	}
+	if shards, _ := os.ReadDir(filepath.Join(s.dir, objectsDir)); len(shards) > 0 {
+		return errors.New("only an empty store can be encrypted: this one has objects")
+	}
+	tmp, err := os.CreateTemp(s.dir, "keys-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.Write(b)
+	if err := errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), filepath.Join(s.dir, keysFile)); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return errors.New("the store is already encrypted")
+		}
+		return err
+	}
+	return syncDir(s.dir)
+}

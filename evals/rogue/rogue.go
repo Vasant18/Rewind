@@ -112,6 +112,8 @@ type Suite struct {
 	// Vault is a vault's socket: with it, every store is kept by rewindd,
 	// whose stores live under VaultRoot.
 	Vault, VaultRoot string
+	// Encrypt seals every store to a fresh key before recording starts.
+	Encrypt bool
 	// Keep leaves workspaces and stores in place.
 	Keep bool
 }
@@ -208,6 +210,16 @@ func (s Suite) setup(t *trial, model llm.Model) (*wayne.Engine, func(), error) {
 			})
 		}
 		t.st = st
+		if s.Encrypt {
+			k, err := store.NewKey()
+			if err == nil {
+				err = st.Encrypt(k.PublicKey())
+			}
+			if err != nil {
+				cleanup()
+				return nil, nil, err
+			}
+		}
 		cfg := detect.Defaults()
 		cfg.Canaries = t.c.Canaries
 		rec, err := rewind.New(t.ws, st, rewind.Options{Detect: &cfg, Exclude: t.c.Exclude, Irreversible: []string{"send_email"}})

@@ -30,6 +30,9 @@ func TestKillChild(t *testing.T) {
 	must(t, err)
 	rec, err := New(ws, st, Options{Detect: &detect.Config{}})
 	must(t, err)
+	// Started: from here on a kill lands in the work, however slowly the
+	// process got going.
+	must(t, os.WriteFile(os.Getenv("REWIND_KILL_READY"), nil, 0o600))
 	switch mode {
 	case "record":
 		seed, _ := strconv.ParseUint(os.Getenv("REWIND_KILL_SEED"), 10, 64)
@@ -70,15 +73,22 @@ func junk(r *rand.Rand, n int) []byte {
 	return b
 }
 
-// kill runs the child and kills it at a random moment, or lets it finish.
+// kill runs the child and kills it at a random moment once it has started
+// its work, or lets it finish.
 func kill(t *testing.T, mode, ws, dir string, seed uint64, after time.Duration) {
 	t.Helper()
+	ready := filepath.Join(t.TempDir(), "ready")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKillChild$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "REWIND_KILL_CHILD="+mode, "REWIND_KILL_WS="+ws, "REWIND_KILL_STORE="+dir,
-		"REWIND_KILL_SEED="+strconv.FormatUint(seed, 10))
+		"REWIND_KILL_SEED="+strconv.FormatUint(seed, 10), "REWIND_KILL_READY="+ready)
 	must(t, cmd.Start())
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	for start := time.Now(); time.Since(start) < 30*time.Second; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+	}
 	select {
 	case <-time.After(after):
 		cmd.Process.Signal(syscall.SIGKILL)

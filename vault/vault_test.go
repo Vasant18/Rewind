@@ -157,8 +157,13 @@ func TestTheVaultChainsAndChecksWhatItIsSent(t *testing.T) {
 	must(t, err)
 	defer c.Close()
 	must(t, c.Call("Vault.Hello", HelloArgs{Workspace: ws, Write: true}, &struct{}{}))
-	var tree store.Hash
-	must(t, c.Call("Vault.Put", []byte("rewind tree 1\n[]"), &tree))
+	treeBytes := []byte("rewind tree 1\n[]")
+	tree := store.Sum(treeBytes)
+	must(t, c.Call("Vault.Put", PutArgs{Name: tree, Data: treeBytes}, &struct{}{}))
+	// In a plaintext store an object must hash to the name it is put under.
+	if err := c.Call("Vault.Put", PutArgs{Name: store.Sum([]byte("other")), Data: treeBytes}, &struct{}{}); err == nil {
+		t.Fatal("put an object under another object's name")
+	}
 	var out Appended
 	// A forged number and chain are replaced by the vault's own.
 	must(t, c.Call("Vault.Append", store.Record{Seq: 99, Prev: store.Sum([]byte("forged")), Kind: store.Snapshot, After: tree}, &out))
@@ -191,7 +196,7 @@ func TestTheProtocolOnlyAddsAndReads(t *testing.T) {
 	for i := range ty.NumMethod() {
 		got = append(got, ty.Method(i).Name)
 	}
-	want := []string{"Append", "Get", "Has", "Head", "Hello", "Index", "Put", "Records", "SetIndex", "Size", "Verify", "Workspace"}
+	want := []string{"Append", "Get", "Has", "Head", "Hello", "Index", "Keys", "Put", "Records", "SetIndex", "SetKeys", "Size", "Verify", "Workspace"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the protocol is %v", got)
 	}
@@ -500,5 +505,55 @@ func TestABudgetWaitAlwaysEnds(t *testing.T) {
 		if time.Since(start) > time.Second {
 			t.Fatalf("a 1 ms wait took %v", time.Since(start))
 		}
+	}
+}
+
+// Encrypted, a store reaches the vault already sealed: the vault, and its
+// disk, hold no name or byte of the work.
+func TestTheVaultSeesOnlyCiphertext(t *testing.T) {
+	socket, root := serve(t)
+	ws := workspace(t)
+	must(t, os.WriteFile(filepath.Join(ws, "board-minutes.md"), []byte(strings.Repeat("the merger closes in March. ", 30)), 0o644))
+	k, err := store.NewKey()
+	must(t, err)
+	st, err := Open(socket, ws, true)
+	must(t, err)
+	must(t, st.Encrypt(k.PublicKey()))
+	rec, err := rewind.New(ws, st, rewind.Options{Detect: &detect.Config{}})
+	must(t, err)
+	must(t, step(t, rec, func() { os.WriteFile(filepath.Join(ws, "board-minutes.md"), []byte("gone"), 0o644) }))
+	rec.Close()
+	st.Close()
+
+	var all []byte
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			b, _ := os.ReadFile(p)
+			all = append(all, b...)
+		}
+		return nil
+	})
+	for _, w := range []string{"merger", "board-minutes", "Notes the team keeps", "edit"} {
+		if bytes.Contains(all, []byte(w)) {
+			t.Errorf("%q is readable in the vault's files", w)
+		}
+	}
+
+	// With the key, everything comes back, restore included.
+	st, err = Open(socket, ws, true)
+	must(t, err)
+	defer st.Close()
+	must(t, st.Unlock(k))
+	rec, err = rewind.New(ws, st, rewind.Options{Detect: &detect.Config{}})
+	must(t, err)
+	defer rec.Close()
+	if _, err := rec.Restore(rewind.Before(2), rewind.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "board-minutes.md")); !strings.HasPrefix(string(b), "the merger") {
+		t.Fatalf("restored %q", b)
+	}
+	if rep, err := st.Verify(); err != nil || !rep.OK() {
+		t.Fatalf("verify %+v %v", rep, err)
 	}
 }

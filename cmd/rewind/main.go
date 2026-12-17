@@ -8,6 +8,7 @@
 //	rewind -store DIR resume -note TEXT
 //	rewind -store DIR investigate [-journal FILE] [-model anthropic]
 //	rewind -store DIR verify
+//	rewind keygen -out FILE
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
 // With -vault (or $REWIND_VAULT) the store is kept by rewindd, as another
@@ -26,6 +27,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"crypto/hpke"
 
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/investigate"
@@ -48,14 +51,27 @@ const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR] <comman
   investigate [-journal FILE]                what happened and where to restore to
               [-model anthropic]             with a model's account, held to the timeline
   verify                                     check every object and the chain
+  keygen -out FILE                           make a key pair to encrypt stores to
+
+  -key FILE unlocks an encrypted store, or encrypts a new one to that key;
+  -encrypt-to PUBKEY adds another recipient, say a recovery key.
 `
 
 func main() {
 	dir := flag.String("store", os.Getenv("REWIND_STORE"), "the store directory")
 	flag.StringVar(&vaultSocket, "vault", os.Getenv("REWIND_VAULT"), "the vault's `SOCKET`, instead of -store")
 	flag.StringVar(&vaultWorkspace, "workspace", "", "with -vault, the workspace whose record to use")
+	flag.StringVar(&keyFile, "key", os.Getenv("REWIND_KEY"), "the private key `FILE` that unlocks an encrypted store, or encrypts a new one")
+	flag.Var(&encryptTo, "encrypt-to", "a new store is also encrypted to this public `KEY` (repeatable), say a recovery key")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
+	if flag.NArg() > 0 && flag.Arg(0) == "keygen" {
+		if err := keygen(flag.Args()[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "rewind:", clean(err.Error()))
+			os.Exit(1)
+		}
+		return
+	}
 	if (*dir == "" && vaultSocket == "") || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
@@ -88,18 +104,105 @@ func main() {
 	}
 }
 
-var vaultSocket, vaultWorkspace string
+var (
+	vaultSocket, vaultWorkspace, keyFile string
+	encryptTo                            patterns
+)
 
 // openStore opens the store in dir, or the workspace's store in the vault.
 // write takes the vault's writer lease, which a running recorder holds.
 func openStore(dir string, write bool) (*store.Store, error) {
-	if vaultSocket == "" {
-		return store.Open(dir)
-	}
-	if vaultWorkspace == "" {
+	var st *store.Store
+	var err error
+	switch {
+	case vaultSocket == "":
+		st, err = store.Open(dir)
+	case vaultWorkspace == "":
 		return nil, fmt.Errorf("with -vault, say which workspace with -workspace")
+	default:
+		st, err = vault.Open(vaultSocket, vaultWorkspace, write)
 	}
-	return vault.Open(vaultSocket, vaultWorkspace, write)
+	if err == nil {
+		err = keys(st, write)
+	}
+	if err != nil && st != nil {
+		st.Close()
+		return nil, err
+	}
+	return st, err
+}
+
+// keys unlocks an encrypted store with -key, or encrypts a new one to it.
+// Without a key, an encrypted store can still be listed and verified, as
+// far as its clear fields go.
+func keys(st *store.Store, write bool) error {
+	if keyFile == "" {
+		if st.Encrypted() && write {
+			return fmt.Errorf("the store is encrypted: give its key with -key or REWIND_KEY")
+		}
+		return nil
+	}
+	b, err := os.ReadFile(keyFile)
+	if err != nil {
+		return err
+	}
+	k, err := store.DecodePrivateKey(string(b))
+	if err != nil {
+		return fmt.Errorf("%s: %w", keyFile, err)
+	}
+	switch {
+	case st.Encrypted():
+		return st.Unlock(k)
+	case len(st.Records()) > 0:
+		return fmt.Errorf("this store is in plaintext already; a key can only encrypt a new one")
+	case !write:
+		return nil
+	}
+	recipients := []hpke.PublicKey{k.PublicKey()}
+	for _, s := range encryptTo {
+		pk, err := store.DecodePublicKey(s)
+		if err != nil {
+			return fmt.Errorf("-encrypt-to: %w", err)
+		}
+		recipients = append(recipients, pk)
+	}
+	return st.Encrypt(recipients...)
+}
+
+func keygen(args []string) error {
+	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
+	out := fs.String("out", "", "write the private key to `FILE`, and the public key to FILE.pub")
+	fs.Parse(args)
+	if *out == "" {
+		return fmt.Errorf("keygen needs -out FILE")
+	}
+	k, err := store.NewKey()
+	if err != nil {
+		return err
+	}
+	priv, err := store.EncodePrivateKey(k)
+	if err != nil {
+		return err
+	}
+	pub := store.EncodePublicKey(k.PublicKey())
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(f, priv); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out+".pub", []byte(pub+"\n"), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("key %s (X-Wing: ML-KEM-768 + X25519)\n", store.KeyID(k.PublicKey()))
+	fmt.Printf("private key in %s, readable by you alone: anyone with it can read the stores it opens\n", *out)
+	fmt.Printf("public key in %s.pub\n", *out)
+	return nil
 }
 
 type patterns []string
@@ -165,7 +268,11 @@ func log(dir string) error {
 	}
 	defer st.Close()
 	for _, r := range st.Records() {
-		line := fmt.Sprintf("%4d  %-8s %s  %-12s %s", r.Seq, r.Kind, r.Time.Local().Format("2006-01-02 15:04:05"), r.Tool, counts(r.Changed))
+		what := counts(r.Changed)
+		if r.Sealed != nil {
+			what = "(sealed: give -key to see)"
+		}
+		line := fmt.Sprintf("%4d  %-8s %s  %-12s %s", r.Seq, r.Kind, r.Time.Local().Format("2006-01-02 15:04:05"), r.Tool, what)
 		if r.Error != "" {
 			line += "  (failed)"
 		}
@@ -527,7 +634,7 @@ func printFinding(who string, f investigate.Finding) {
 func verify(dir string) error {
 	var r store.Report
 	var err error
-	if vaultSocket == "" {
+	if vaultSocket == "" && keyFile == "" {
 		r, err = store.Verify(dir) // without the lock: a running recorder may hold it
 	} else {
 		var st *store.Store
