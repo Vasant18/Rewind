@@ -27,8 +27,6 @@ var (
 	// ErrRewritten means the control plane holds another hash for a
 	// record: the history it belongs to was rewritten.
 	ErrRewritten = errors.New("the anchor holds another hash for this record")
-	// ErrNotYours means another plane anchors this store.
-	ErrNotYours = errors.New("another plane anchors this store")
 )
 
 // Anchor is one record's hash, as the control plane keeps it.
@@ -75,8 +73,6 @@ func (c *Client) Send(ctx context.Context, a Anchor) error {
 		return nil
 	case http.StatusConflict:
 		return fmt.Errorf("%w: %s", ErrRewritten, message(resp))
-	case http.StatusForbidden:
-		return fmt.Errorf("%w: %s", ErrNotYours, message(resp))
 	}
 	return fmt.Errorf("anchor: %s: %s", resp.Status, message(resp))
 }

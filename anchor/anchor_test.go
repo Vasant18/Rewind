@@ -240,16 +240,42 @@ func TestRecordingStopsWhenTheAnchorIsGoneTooLong(t *testing.T) {
 	}
 }
 
+// A store's first hash is no secret. Another plane that anchors it first,
+// and a rewritten history with it, fills only its own copy: this plane
+// still anchors the store, and its copy still holds.
 func TestAnotherPlaneCannotTakeOver(t *testing.T) {
 	cp := controlPlane(t)
 	f := newFixture(t, cp.URL)
+	f.close()
+	f.cp = nil
+	must(t, f.open()) // a store recorded before it was anchored
 	must(t, f.step())
 	chain := anchor.Chain(f.st)
+	f.close()
 	intruder := anchor.New(cp.URL, other)
-	if err := intruder.Send(context.Background(), anchor.Anchor{Record: chain[0], Seq: 99, Head: store.Sum([]byte("x")), Name: "f00d"}); err == nil {
-		t.Fatal("another plane added to this store's anchors")
+	ctx := context.Background()
+	for _, a := range []anchor.Anchor{
+		{Record: chain[0], Seq: 1, Head: chain[0], Name: anchor.Name(f.ws)},
+		{Record: chain[0], Seq: 2, Head: store.Sum([]byte("x")), Name: anchor.Name(f.ws)},
+		{Record: chain[0], Seq: 99, Head: store.Sum([]byte("y")), Name: anchor.Name(f.ws)},
+	} {
+		must(t, intruder.Send(ctx, a))
 	}
-	if _, err := intruder.Anchors(context.Background(), chain[0]); err == nil {
-		t.Fatal("another plane read this store's anchors")
+
+	f.cp = anchor.New(cp.URL, token)
+	must(t, f.open())
+	must(t, f.step())
+	chain = anchor.Chain(f.st)
+	as, err := f.cp.Anchors(ctx, chain[0])
+	must(t, err)
+	hs, err := f.cp.Histories(ctx, f.ws)
+	must(t, err)
+	if p := anchor.Check(chain, as, hs); len(p) != 0 || len(as) == 0 || as[len(as)-1].Seq != int64(len(chain)) {
+		t.Fatalf("this plane's copy: %+v %v", as, p)
+	}
+	theirs, err := intruder.Anchors(ctx, chain[0])
+	must(t, err)
+	if len(theirs) != 3 {
+		t.Fatalf("the other plane's copy: %+v", theirs)
 	}
 }

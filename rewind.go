@@ -217,7 +217,7 @@ func (r *Recorder) anchor(seq int64, h store.Hash) {
 	switch {
 	case err == nil:
 		r.anchored = seq
-	case errors.Is(err, anchor.ErrRewritten), errors.Is(err, anchor.ErrNotYours):
+	case errors.Is(err, anchor.ErrRewritten):
 		r.stop(fmt.Errorf("anchoring record %d: %w", seq, err))
 	case seq-r.anchored >= lag:
 		r.stop(fmt.Errorf("the anchor has taken no record since %d: %w", r.anchored, err))

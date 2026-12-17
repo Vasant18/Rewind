@@ -287,6 +287,10 @@ rewind verify                      # the store held to what veilcp kept
   workspace's other histories, and refuses to record over a mismatch.
 - **Recording stops** if veilcp holds another hash for a record, or has
   taken none of the last 3 records.
+- **Each plane token has its own copy.** A store's first hash is no
+  secret. Another plane can anchor the same hash, even with a rewritten
+  history, but that only fills its own copy. It cannot change this one,
+  lock this plane out, or learn that this plane anchors the store.
 - **`scripts/anchor-e2e.sh`** runs the real veilcp and rewind binaries. It
   rewrites record 3 with every hash after it recomputed, cuts records from
   the end, and throws the store away and starts again. Each verifies clean
