@@ -241,17 +241,17 @@ It is built like VEIL's attack suite:
 - **Storage:** dedup ratio after 1000 steps.
 - **Benign false alarms.**
 
-## Milestones
+## Parts, and when each is done
 
-| | Builds | Done when |
-|---|---|---|
-| M0 | Store: FastCDC chunks, trees, snapshots, hash-chained timeline, stat cache, `verify` | Round-trip and dedup tests; a crash at any write leaves a store that verifies; corruption is detected |
-| M1 | `rewind.Wrap`, steps linked to the journal by call key, drift steps, `log`/`show`/`diff`; WAYNE gets `delete_file`, `move_file` | A WAYNE run produces a timeline whose every step matches its journal record |
-| M2 | Restore: plan, dry run, selective, conflicts, verify | Restore to any step is exact on randomised histories (property tests) |
-| M3 | Detector, canaries, pause/stop, irreversible calls | Each rule has positive and negative tests |
-| M4 | Rogue-agent suite and benign suite, numbers in the README | All rogue cases caught or listed as known gaps; benign cases quiet and exact |
-| M5 | Investigator agent | It names the first bad step in the suite's cases, with scripted and recorded models |
-| M6 | Hardening: fuzzing tree/timeline parsing and restore plans, kill tests during snapshot and restore, benchmarks, README | Fuzzers clean at a set iteration count; numbers published |
+| Part | Done when |
+|---|---|
+| Store: FastCDC chunks, trees, snapshots, hash-chained timeline, stat cache, `verify` | Round-trip and dedup tests; a crash at any write leaves a store that verifies; corruption is detected |
+| `rewind.Wrap`, steps linked to the journal by call key, drift steps, `log`/`show`/`diff`; WAYNE gets `delete_file`, `move_file` | A WAYNE run produces a timeline whose every step matches its journal record |
+| Restore: plan, dry run, selective, conflicts, verify | Restore to any step is exact on randomised histories (property tests) |
+| Detector, canaries, pause/stop, irreversible calls | Each rule has positive and negative tests |
+| Rogue-agent suite and benign suite, numbers in the README | All rogue cases caught or listed as known gaps; benign cases quiet and exact |
+| Investigator agent | It names the first bad step in the suite's cases, with scripted and recorded models |
+| Hardening: fuzzing tree/timeline parsing and restore plans, kill tests during snapshot and restore, benchmarks, README | Fuzzers clean at a set iteration count; numbers published |
 
 ## Later
 

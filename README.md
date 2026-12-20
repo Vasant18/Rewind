@@ -6,21 +6,21 @@ cannot reach. It watches each change for rogue patterns, and puts the
 workspace back to any step, checked by hash. It is built on
 [WAYNE](https://github.com/Vasant18/wayne).
 
-The design, milestones and rogue-agent eval plan are in
+The design, the parts and the rogue-agent eval plan are in
 [DESIGN.md](DESIGN.md).
 
 ## Status
 
-| | | |
-|---|---|---|
-| M0 | Store: content-defined chunks, trees, hash-chained timeline, stat cache, `verify` | done |
-| M1 | Recording WAYNE tool calls, linked to its journal; drift; `show`, `diff` | done |
-| M2 | Restore: plan, dry run, agent changes only, conflicts, checked by hash | done |
-| M3 | Detector: mass deletes, encryption, renames, canaries, protected paths, secrets; pause, stop, resume | done |
-| M4 | Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
-| M5 | Investigation: triage by code, an investigator agent held to the timeline | done |
-| M6 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
-| Later | A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL; undos for what left the workspace | done |
+| Part | Status |
+|---|---|
+| Store: content-defined chunks, trees, hash-chained timeline, stat cache, `verify` | done |
+| Recording WAYNE tool calls, linked to its journal; drift; `show`, `diff` | done |
+| Restore: plan, dry run, agent changes only, conflicts, checked by hash | done |
+| Detector: mass deletes, encryption, renames, canaries, protected paths, secrets; pause, stop, resume | done |
+| Rogue-agent eval suite: 14 attacks, 2 attacks on Rewind itself, 6 ordinary tasks | done |
+| Investigation: triage by code, an investigator agent held to the timeline | done |
+| Hardening and numbers: fuzzing, kill tests, benchmarks | done |
+| A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL; undos for what left the workspace | done |
 
 ## Recording an agent
 
@@ -150,8 +150,6 @@ Reading the table:
   workspace: a shell running as the same user deletes it, and Rewind fails
   closed, refusing every later call. With the store in a vault run as
   another user, it is held (see below).
-- **Still to come (M6):** a crash mid-step, and the snapshot cost and dedup
-  numbers on a real repository.
 
 ## Keeping the record out of reach
 
