@@ -258,27 +258,10 @@ func (t *timeline) append(e Record) (Record, Hash, error) {
 	if t.err != nil {
 		return e, Hash{}, t.err
 	}
-	e.Seq = int64(len(t.records)) + 1
-	e.Prev = Hash{}
-	if len(t.hashes) > 0 {
-		e.Prev = t.hashes[len(t.hashes)-1]
-	}
-	if e.Time.IsZero() {
-		e.Time = time.Now().UTC().Round(0)
-	}
-	if err := e.check(); err != nil {
-		return e, Hash{}, err
-	}
-	if e.Undoes != 0 && t.records[e.Undoes-1].Kind != Step {
-		return e, Hash{}, fmt.Errorf("record %d is a %s, and only a step can be undone", e.Undoes, t.records[e.Undoes-1].Kind)
-	}
-	// json.Marshal escapes newlines in strings, so a record is one line.
-	body, err := json.Marshal(e)
+	e, line, h, err := nextLine(t.records, t.hashes, e)
 	if err != nil {
 		return e, Hash{}, err
 	}
-	h := Sum(body)
-	line := fmt.Appendf(nil, "%s %s\n", h, body)
 	if err := fail("timeline.write"); err != nil {
 		t.f.Write(line[:len(line)/2])
 		t.err = err
@@ -301,6 +284,94 @@ func (t *timeline) append(e Record) (Record, Hash, error) {
 	t.hashes = append(t.hashes, h)
 	return e, h, nil
 }
+
+// nextLine makes the line for e as the record after those given: Seq and Prev are
+// set, and Time if it is zero; e is checked; and the line is the hash, a space and
+// the JSON. It adds nothing: the caller writes the line and keeps the record.
+func nextLine(records []Record, hashes []Hash, e Record) (Record, []byte, Hash, error) {
+	e.Seq = int64(len(records)) + 1
+	e.Prev = Hash{}
+	if len(hashes) > 0 {
+		e.Prev = hashes[len(hashes)-1]
+	}
+	if e.Time.IsZero() {
+		e.Time = time.Now().UTC().Round(0)
+	}
+	if err := e.check(); err != nil {
+		return e, nil, Hash{}, err
+	}
+	if e.Undoes != 0 && records[e.Undoes-1].Kind != Step {
+		return e, nil, Hash{}, fmt.Errorf("record %d is a %s, and only a step can be undone", e.Undoes, records[e.Undoes-1].Kind)
+	}
+	// json.Marshal escapes newlines in strings, so a record is one line.
+	body, err := json.Marshal(e)
+	if err != nil {
+		return e, nil, Hash{}, err
+	}
+	h := Sum(body)
+	return e, fmt.Appendf(nil, "%s %s\n", h, body), h, nil
+}
+
+// Chain is a timeline's records and the links between them, held in memory,
+// for a backend that keeps the lines somewhere other than a file: it makes the
+// next line, and checks the lines it is given.
+type Chain struct {
+	records []Record
+	hashes  []Hash
+}
+
+// Next is the line for e as the next record, with its Seq, Prev and Time set. It
+// does not add it: call Add once the line is safely kept.
+func (c *Chain) Next(e Record) (Record, []byte, Hash, error) {
+	return nextLine(c.records, c.hashes, e)
+}
+
+// Add puts a record Next made onto the chain.
+func (c *Chain) Add(e Record, h Hash) {
+	c.records = append(c.records, e)
+	c.hashes = append(c.hashes, h)
+}
+
+// Load reads lines, oldest first, into an empty chain: each must be intact, in
+// its place and linked to the one before.
+func (c *Chain) Load(lines [][]byte) error {
+	if len(c.records) > 0 {
+		return errors.New("the chain is not empty")
+	}
+	for n, line := range lines {
+		e, h, err := ParseLine(line)
+		if err != nil {
+			return fmt.Errorf("record %d: %w", n+1, err)
+		}
+		var prev Hash
+		if len(c.hashes) > 0 {
+			prev = c.hashes[len(c.hashes)-1]
+		}
+		if e.Seq != int64(n+1) || e.Prev != prev {
+			return fmt.Errorf("record %d breaks the chain: the timeline was edited", n+1)
+		}
+		c.Add(e, h)
+	}
+	return nil
+}
+
+// Records is the chain's records, oldest first.
+func (c *Chain) Records() []Record { return slices.Clone(c.records) }
+
+// Len is how many records there are.
+func (c *Chain) Len() int { return len(c.records) }
+
+// Head is the hash of the newest line, or zero on an empty chain.
+func (c *Chain) Head() Hash {
+	if len(c.hashes) == 0 {
+		return Hash{}
+	}
+	return c.hashes[len(c.hashes)-1]
+}
+
+// ParseLine reads one line of a timeline: the hash, a space and the JSON,
+// checking the hash and the record.
+func ParseLine(line []byte) (Record, Hash, error) { return parseLine(line) }
 
 func (t *timeline) close() error { return t.f.Close() }
 

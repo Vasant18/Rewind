@@ -509,3 +509,45 @@ func TestACrashAtAnyWriteLeavesAStoreThatVerifies(t *testing.T) {
 	}
 	t.Logf("crashed at each of %d writes", calls)
 }
+
+// A chain makes the same lines a timeline file does, and loads them back: the
+// parts a backend that keeps the lines elsewhere is built from.
+func TestAChainMakesAndChecksTheLines(t *testing.T) {
+	var c Chain
+	var lines [][]byte
+	for i := 0; i < 4; i++ {
+		e, line, h, err := c.Next(Record{Kind: Snapshot, After: Sum([]byte{byte(i)})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Seq != int64(i+1) {
+			t.Fatalf("seq %d", e.Seq)
+		}
+		c.Add(e, h)
+		lines = append(lines, line)
+	}
+	if c.Len() != 4 || c.Head().IsZero() || len(c.Records()) != 4 {
+		t.Fatalf("%d records, head %v", c.Len(), c.Head())
+	}
+	var back Chain
+	if err := back.Load(lines); err != nil || back.Head() != c.Head() {
+		t.Fatalf("%v", err)
+	}
+	if err := back.Load(lines); err == nil {
+		t.Error("loaded into a chain that is not empty")
+	}
+	// A line out of its place, a line left out, a changed line.
+	for name, bad := range map[string][][]byte{
+		"a line left out":    {lines[0], lines[2], lines[3]},
+		"lines out of order": {lines[1], lines[0], lines[2]},
+		"a changed line":     {lines[0], append([]byte("0"), lines[1][1:]...)},
+	} {
+		var x Chain
+		if err := x.Load(bad); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+	if _, _, err := ParseLine([]byte("not a line\n")); err == nil {
+		t.Error("parsed garbage")
+	}
+}
