@@ -30,8 +30,10 @@ import (
 
 	"crypto/hpke"
 
+	"github.com/Vasant18/ark/meta"
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/anchor"
+	"github.com/Vasant18/rewind/arkstore"
 	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
@@ -40,7 +42,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR] <command>
+const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR | -ark URL,... -ark-name NAME] <command>
 
   snapshot [-exclude PATTERN]... WORKSPACE   record the workspace as it is now
   log                                        list the timeline
@@ -56,6 +58,10 @@ const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR] <comman
 
   -key FILE unlocks an encrypted store, or encrypts a new one to that key;
   -encrypt-to PUBKEY adds another recipient, say a recovery key.
+  -ark URL,... keeps the store on an ARK cluster (its metadata replicas; the
+  cluster token is in ARK_TOKEN), under -ark-name; -ark-dir is where the stat
+  cache stays on this machine, and -ark-lock (30d) keeps every record from
+  being forgotten for that long. One writer at a time.
   -anchor URL sends every record's hash to a VEIL control plane, and makes
   verify hold the store to it; the plane's token is in REWIND_ANCHOR_TOKEN.
 `
@@ -64,6 +70,10 @@ func main() {
 	dir := flag.String("store", os.Getenv("REWIND_STORE"), "the store directory")
 	flag.StringVar(&vaultSocket, "vault", os.Getenv("REWIND_VAULT"), "the vault's `SOCKET`, instead of -store")
 	flag.StringVar(&vaultWorkspace, "workspace", "", "with -vault, the workspace whose record to use")
+	flag.StringVar(&arkURLs, "ark", os.Getenv("REWIND_ARK"), "keep the store on an ARK cluster: its metadata replicas, as `URL,...`; the token is in ARK_TOKEN")
+	flag.StringVar(&arkName, "ark-name", os.Getenv("REWIND_ARK_NAME"), "with -ark, the store's `NAME` in the catalog")
+	flag.StringVar(&arkDir, "ark-dir", os.Getenv("REWIND_ARK_DIR"), "with -ark, where the stat cache is kept on this machine (default ~/.rewind/ark/NAME)")
+	flag.DurationVar(&arkLock, "ark-lock", 0, "with -ark, lock every record against being forgotten for this long (it only grows)")
 	flag.StringVar(&keyFile, "key", os.Getenv("REWIND_KEY"), "the private key `FILE` that unlocks an encrypted store, or encrypts a new one")
 	flag.Var(&encryptTo, "encrypt-to", "a new store is also encrypted to this public `KEY` (repeatable), say a recovery key")
 	flag.StringVar(&anchorURL, "anchor", os.Getenv("REWIND_ANCHOR"), "a VEIL control plane `URL` to anchor every record to; its plane token in REWIND_ANCHOR_TOKEN")
@@ -76,7 +86,7 @@ func main() {
 		}
 		return
 	}
-	if (*dir == "" && vaultSocket == "") || flag.NArg() == 0 {
+	if (*dir == "" && vaultSocket == "" && arkURLs == "") || flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -110,6 +120,8 @@ func main() {
 
 var (
 	vaultSocket, vaultWorkspace, keyFile, anchorURL string
+	arkURLs, arkName, arkDir                        string
+	arkLock                                         time.Duration
 	encryptTo                                       patterns
 )
 
@@ -119,6 +131,8 @@ func openStore(dir string, write bool) (*store.Store, error) {
 	var st *store.Store
 	var err error
 	switch {
+	case arkURLs != "":
+		st, err = openARK()
 	case vaultSocket == "":
 		st, err = store.Open(dir)
 	case vaultWorkspace == "":
@@ -134,6 +148,29 @@ func openStore(dir string, write bool) (*store.Store, error) {
 		return nil, err
 	}
 	return st, err
+}
+
+// openARK opens the store on an ARK cluster.
+func openARK() (*store.Store, error) {
+	if arkName == "" {
+		return nil, fmt.Errorf("with -ark, name the store with -ark-name")
+	}
+	token := os.Getenv("ARK_TOKEN")
+	if token == "" {
+		return nil, fmt.Errorf("with -ark, the cluster token is in ARK_TOKEN")
+	}
+	dir := arkDir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(home, ".rewind", "ark", arkName)
+	}
+	mc := meta.NewClient(strings.Split(arkURLs, ","), token)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return arkstore.Open(ctx, arkstore.Config{Meta: mc, Cluster: arkstore.Nodes(mc, token), Name: arkName, Dir: dir, Lock: arkLock})
 }
 
 // keys unlocks an encrypted store with -key, or encrypts a new one to it.
@@ -701,7 +738,7 @@ func printFinding(who string, f investigate.Finding) {
 func verify(dir string) error {
 	var r store.Report
 	var err error
-	if vaultSocket == "" && keyFile == "" && anchorURL == "" {
+	if vaultSocket == "" && arkURLs == "" && keyFile == "" && anchorURL == "" {
 		r, err = store.Verify(dir) // without the lock: a running recorder may hold it
 	} else {
 		var st *store.Store

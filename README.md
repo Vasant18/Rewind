@@ -21,6 +21,7 @@ The design, the parts and the rogue-agent eval plan are in
 | Investigation: triage by code, an investigator agent held to the timeline | done |
 | Hardening and numbers: fuzzing, kill tests, benchmarks | done |
 | A vault run as another user; encryption at rest with a post-quantum key wrap; the chain anchored in VEIL; undos for what left the workspace | done |
+| The store kept on an ARK cluster: objects as chunks, the timeline as locked backups | done |
 
 ## Recording an agent
 
@@ -531,6 +532,47 @@ detector was on with its defaults.
     outside the agent.
   - The investigator has been tested with scripted models only.
 
+## Keeping the store on ARK
+
+```
+export ARK_TOKEN=...                           # the cluster's token
+rewind -ark https://ark1:7600,https://ark2:7600,https://ark3:7600 -ark-name project -ark-lock 30d \
+       snapshot ~/src/project                  # the same commands as with -store
+rewind -ark ... -ark-name project restore -before 12
+```
+
+[ARK](https://github.com/Vasant18/ARK) is distributed, immutable backup storage:
+every chunk on three nodes, a catalog of backups kept by Raft, collection of what no
+backup uses, and compliance locks that only grow. `arkstore` is a `store.Backend`
+on it, so the recorder, restore, detector and investigator cannot tell the
+difference.
+
+- **Objects are ARK chunks,** named by the SHA-256 of the bytes Rewind hands over.
+  An encrypted store names objects by an HMAC, so the name is not the address, and
+  the catalog keeps one for the other; the nodes only ever hold sealed bytes
+  (a test searches every node's disk for the plaintext).
+- **Every record is a backup.** An `Append` commits one backup in the set
+  `rewind/NAME`: a manifest listing each object put since the last record (as files,
+  so ARK's collection counts them in use) and the record's line. The record is the
+  last thing committed, never ahead of its data. With `-ark-lock`, the set's
+  compliance lock keeps the timeline, and everything it points to, from being
+  forgotten for that long, by any call, the cluster's admin token included.
+- **Opening the store reads the catalog back:** the index of objects and the
+  lines, checked as a chain. A record missing from the middle, or two different
+  records for one place, refuses to open. `verify` reads every object from the
+  cluster, which checks each copy against its hash.
+- **A sweep that overlaps a commit costs a resend, not data.** Objects are first
+  sent when put; inside the commit's session, after the cluster's sweeps are held
+  off, any the cluster no longer has are sent again.
+- **One writer at a time,** as with a directory: another that appended in between
+  is noticed before a record is committed. The cluster has no lock to give.
+- **The stat cache stays on this machine** (`-ark-dir`), out of the agent's reach.
+- `scripts/ark-e2e.sh` runs the real ARK and rewind binaries: record, damage the
+  workspace, kill a storage node with `kill -9`, restore with a rewind that has no
+  local state.
+- Not yet: an object over 4 MiB (an ARK chunk) is refused; a store with very many
+  records reads every record's manifest when it opens.
+
 ## Tests
 
 ```
@@ -539,5 +581,7 @@ go test ./...
 
 Offline, no network, no model. They need
 [WAYNE](https://github.com/Vasant18/wayne) and
-[VEIL](https://github.com/Vasant18/veil) cloned next to this repository:
-the anchor tests run VEIL's control plane in process.
+[VEIL](https://github.com/Vasant18/veil) and
+[ARK](https://github.com/Vasant18/ARK) cloned next to this repository: the
+anchor tests run VEIL's control plane in process, and the ARK tests run a
+cluster in process.

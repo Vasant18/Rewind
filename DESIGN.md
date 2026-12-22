@@ -270,6 +270,8 @@ It is built like VEIL's attack suite:
   too: the vault and rewindd.)
 - **Compensations (done):** a tool can have an undo (for example, close the
   ticket it opened), and a restore runs it with approval. See the README.
+- **ARK backend (done):** the store on an ARK cluster, `arkstore`: objects as
+  chunks, the timeline as locked backups. See the README.
 - **VEIL link:** VEIL's MCP audit records show up in `rewind show`.
 
 ## Stack
