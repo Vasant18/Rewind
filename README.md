@@ -4,10 +4,36 @@ Undo for AI agents. Rewind records every tool call that could change a
 workspace, as snapshots in an append-only, content-addressed store the agent
 cannot reach. It watches each change for rogue patterns, and puts the
 workspace back to any step, checked by hash. It is built on
-[WAYNE](https://github.com/Vasant18/wayne).
+[WAYNE](https://github.com/Vasant18/Wayne).
 
 The design, the parts and the rogue-agent eval plan are in
 [DESIGN.md](DESIGN.md).
+
+## Architecture
+
+![Rewind's architecture](docs/diagrams/rewind-architecture.svg)
+
+- **The recorder** wraps every tool that can change the workspace, so each call
+  runs between two snapshots and the difference is exactly what it did.
+- **The detector** watches each step, and the last ten together, for mass
+  deletes, encryption, renames, canaries, protected paths and secrets, and
+  pauses or stops the agent.
+- **The store** only ever grows: content-defined chunks, trees and a
+  hash-chained timeline, kept beside the workspace, in a vault run as another
+  user, or on [ARK](https://github.com/Vasant18/ARK), encrypted if asked, and
+  anchored in [VEIL](https://github.com/Vasant18/Veil).
+- **Restore** puts the workspace back to any step, or takes back only what the
+  agent changed, runs the approved undos for what left the workspace first, and
+  checks the result by hash.
+
+| | |
+|---|---|
+| [The packages, and what uses what](docs/diagrams/components.svg) | ![](docs/diagrams/components.svg) |
+| [One tool call, recorded and watched](docs/diagrams/call-flow.svg) | ![](docs/diagrams/call-flow.svg) |
+| [A restore: undos first, then the files, then a check](docs/diagrams/restore-flow.svg) | ![](docs/diagrams/restore-flow.svg) |
+
+The PlantUML sources and the Excalidraw file are beside the renders in
+[docs/diagrams](docs/diagrams).
 
 ## Status
 
@@ -580,8 +606,8 @@ go test ./...
 ```
 
 Offline, no network, no model. They need
-[WAYNE](https://github.com/Vasant18/wayne) and
-[VEIL](https://github.com/Vasant18/veil) and
+[WAYNE](https://github.com/Vasant18/Wayne) and
+[VEIL](https://github.com/Vasant18/Veil) and
 [ARK](https://github.com/Vasant18/ARK) cloned next to this repository: the
 anchor tests run VEIL's control plane in process, and the ARK tests run a
 cluster in process.
