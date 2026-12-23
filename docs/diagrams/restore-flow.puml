@@ -1,0 +1,25 @@
+@startuml restore-flow
+title A restore: undos first, then the files, then a check
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+actor Person as P
+participant "rewind restore" as R
+participant "Store" as S
+participant "Host's undo tools" as U
+participant "Workspace" as F
+
+P -> R : restore -before 14 (-only-agent)
+R -> S : the timeline from step 14 on
+R -> R : the plan: what is written back, removed,\nrecreated; conflicts with changes from outside
+R --> P : the plan, and the undos it would run
+loop each undo, newest first
+  R -> P : run it?
+  P --> R : yes
+  R -> S : undoing
+  R -> U : the host's tool, with the recorded input
+  R -> S : undo, with its error
+end
+R -> F : write back through os.Root, beside and renamed
+R -> F : snapshot again; every path held to the plan
+R -> S : the restore, a step of its own
+@enduml

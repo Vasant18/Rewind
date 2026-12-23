@@ -1,0 +1,28 @@
+@startuml call-flow
+title One tool call, recorded and watched
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+participant "WAYNE" as W
+participant "Recorder" as R
+participant "Workspace" as F
+participant "Detector" as D
+participant "Store" as S
+participant "VEIL" as V
+
+W -> R : call a tool that can change files
+R -> F : snapshot (only what stat says changed)
+R -> S : drift, if anything else changed it
+R -> F : run the tool
+R -> F : snapshot again
+R -> R : the difference is exactly what the call did
+R -> S : objects, then the step: its call key,\nits undo, the hash of the step before
+R -> V : the step's hash, if anchored
+R -> D : the step
+alt a rule fires
+  D --> R : pause, or stop
+  R --> W : the call refused from now on,\nuntil a person resumes
+else
+  R --> W : the tool's result
+end
+note over R, S : a step that cannot be written fails the call,\nand every call after it, closed
+@enduml

@@ -1,0 +1,37 @@
+@startuml components
+title Rewind: the packages, and what uses what
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam ArrowFontSize 11
+skinparam packageStyle rectangle
+
+component "WAYNE engine" as wayne
+component "rewind\n(the recorder,\nrestore, undos)" as rewind
+component "detect\nrules over steps" as detect
+component "snap\nsnapshots, diffs" as snap
+component "restore\nplan, apply, check" as restore
+component "investigate\ntriage, an agent\nheld to the timeline" as inv
+package "Where it is kept" {
+  component "store\nchunks, trees,\ntimeline" as store
+  component "vault\nrewindd" as vault
+  component "arkstore\non ARK" as ark
+}
+component "anchor\nVEIL's control plane" as anchor
+component "cmd: rewind, rewindd,\nrewind-demo, rewind-rogue,\nrewind-bench" as cmd
+
+wayne --> rewind : wrapped tools
+rewind --> snap
+rewind --> detect
+rewind --> store
+rewind --> anchor : each record's hash
+restore --> snap
+restore --> store
+rewind --> restore
+inv --> store
+store --> vault : over a socket
+store --> ark : a backend
+cmd --> rewind
+cmd --> inv
+@enduml
