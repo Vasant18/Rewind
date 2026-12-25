@@ -488,7 +488,7 @@ detector was on with its defaults.
 
 ```
 export ARK_TOKEN=...                           # the cluster's token
-rewind -ark https://ark1:7600,https://ark2:7600,https://ark3:7600 -ark-name project -ark-lock 30d \
+rewind -ark https://ark1:7600,https://ark2:7600,https://ark3:7600 -ark-name project -ark-lock 720h \
        snapshot ~/src/project                  # the same commands as with -store
 rewind -ark ... -ark-name project restore -before 12
 ```
@@ -525,15 +525,38 @@ difference.
 - Not yet: an object over 4 MiB (an ARK chunk) is refused; a store with very many
   records reads every record's manifest when it opens.
 
+## Watching the record from outside
+
+`rewind status` is the one command a monitor should call. It exists because the obvious
+alternative, reading the text of `rewind log` for the word ALARM, fails open: a sealed
+record hides its alarms, an empty store passes, and a changed format disables it.
+
+- **It uses the recorder's own rule.** A run is halted when a pause or stop alarm sits after
+  the last resume in the timeline; a restore does not clear it. `rewind.Check` reads the
+  timeline with the same walk a recorder uses at start, but snapshots nothing and records
+  nothing.
+- **It verifies before it believes.** The hash chain and every object (`Store.Verify`), and,
+  with `-anchor`, the history against the control plane's copy. The line says which:
+  `verified=chain` or `verified=chain+anchors`.
+- **It will not repair what it reads.** Opening a directory store cuts off a last line that
+  does not check, as crash recovery. That is also the line an attacker edits to hide an alarm,
+  so `status` asks `store.Torn` first, which only reads, and refuses a store that has one.
+- **It makes nothing.** A path with no store is an error and is not created; a read-only
+  connection to the vault for a workspace with no record gets an error and the vault makes no
+  store. This also stops a user from filling the vault with empty stores by asking about paths.
+- **Everything it cannot see is exit 2.** No records, a sealed record without the key, a
+  directory store a recorder holds, a record that does not verify, an anchor that disagrees
+  or cannot be reached. The tests plant each of these, and mutation checks confirm each fails.
+- **One limit remains:** a cut tail leaves the chain whole. Only anchors, or a head hash you
+  keep elsewhere, see it.
+
 ## Tests
 
 ```
 go test ./...
 ```
 
-Offline, no network, no model. They need
-[WAYNE](https://github.com/Vasant18/Wayne) and
-[VEIL](https://github.com/Vasant18/Veil) and
-[ARK](https://github.com/Vasant18/ARK) cloned next to this repository: the
-anchor tests run VEIL's control plane in process, and the ARK tests run a
-cluster in process.
+Offline, no network, no model. The module's dependencies on ARK, WAYNE and VEIL's control
+plane are the tagged releases `go` downloads: the anchor tests run VEIL's control plane in
+process, and the ARK tests run a cluster in process. [RUNNING.md](../RUNNING.md) lists the
+scripts and what they use.
