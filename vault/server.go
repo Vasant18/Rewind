@@ -270,7 +270,13 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 	sh := s.stores[key]
 	if sh == nil {
 		sum := sha256.Sum256([]byte(key))
-		st, err := store.Open(filepath.Join(s.root, hex.EncodeToString(sum[:8])))
+		dir := filepath.Join(s.root, hex.EncodeToString(sum[:8]))
+		// Looking is not recording: a reader asking about a workspace that
+		// has no record gets an error, and no store is made for it.
+		if !a.Write && !store.Exists(dir) {
+			return fmt.Errorf("the vault has no record of %s", a.Workspace)
+		}
+		st, err := store.Open(dir)
 		if err != nil {
 			return err
 		}

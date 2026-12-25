@@ -160,12 +160,14 @@ func (r *Recorder) start() error {
 	}
 	r.det.Attach(r.ws)
 	// A pause lasts until a person resumes, across restarts.
-	for _, rec := range slices.Backward(rs) {
-		if rec.Kind == store.Resume {
-			break
+	r.mu.Lock()
+	for _, h := range halts(rs) {
+		r.halted = append(r.halted, h.Alarm)
+		if h.Act == store.Stop {
+			r.stopped = true
 		}
-		r.halt(rec.Alarms, false)
 	}
+	r.mu.Unlock()
 	return r.drift(res, "changed while nothing was recording", false)
 }
 

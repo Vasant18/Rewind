@@ -8,6 +8,7 @@
 //	rewind -store DIR resume -note TEXT
 //	rewind -store DIR investigate [-journal FILE] [-model anthropic]
 //	rewind -store DIR verify
+//	rewind -store DIR status
 //	rewind keygen -out FILE
 //
 // The store defaults to $REWIND_STORE. It must not be inside the workspace.
@@ -55,6 +56,7 @@ const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR | -ark U
   investigate [-journal FILE]                what happened and where to restore to
               [-model anthropic]             with a model's account, held to the timeline
   verify                                     check every object and the chain
+  status                                     one line for a monitor: ok (exit 0), halted (1), unknown (2)
   keygen -out FILE                           make a key pair to encrypt stores to
 
   -key FILE unlocks an encrypted store, or encrypts a new one to that key;
@@ -91,6 +93,9 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if flag.NArg() > 0 && flag.Arg(0) == "status" {
+		os.Exit(status(*dir, flag.Args()[1:], os.Stdout))
 	}
 	if (*dir == "" && vaultSocket == "" && arkURLs == "") || flag.NArg() == 0 {
 		flag.Usage()

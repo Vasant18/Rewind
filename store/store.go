@@ -94,6 +94,12 @@ func fail(op string) error {
 	return failpoint(op)
 }
 
+// Exists reports whether dir holds a store, without opening or creating one.
+func Exists(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, timelineFile))
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // Open opens the store in dir, creating it if needed, and takes its lock.
 func Open(dir string) (*Store, error) {
 	abs, err := filepath.Abs(dir)

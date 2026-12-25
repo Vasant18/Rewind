@@ -370,12 +370,17 @@ func TestAnOversizedMessageIsRefusedBeforeItIsRead(t *testing.T) {
 
 // A user who opens many connections only uses up their own share.
 func TestOneUserCannotCrowdOutAnother(t *testing.T) {
-	uids := make([]uint32, 0, maxUserConn+2)
-	for range maxUserConn + 1 {
+	uids := make([]uint32, 0, maxUserConn+3)
+	for range maxUserConn + 2 {
 		uids = append(uids, 1000)
 	}
 	uids = append(uids, 2000)
 	socket, _ := serve(t, users(uids...))
+	// A reader only looks at a record that exists, so one connection makes it.
+	first, err := rpc.Dial("unix", socket)
+	must(t, err)
+	must(t, first.Call("Vault.Hello", HelloArgs{Workspace: "/w", Write: true}, &struct{}{}))
+	first.Close()
 	for range maxUserConn {
 		c, err := rpc.Dial("unix", socket)
 		must(t, err)
@@ -387,7 +392,7 @@ func TestOneUserCannotCrowdOutAnother(t *testing.T) {
 	if err := extra.Call("Vault.Hello", HelloArgs{Workspace: "/w"}, &struct{}{}); err == nil {
 		t.Fatal("a user went over their share of connections")
 	}
-	other, err := Open(socket, workspace(t), false) // uid 2000
+	other, err := Open(socket, workspace(t), true) // uid 2000
 	if err != nil {
 		t.Fatalf("another user was crowded out: %v", err)
 	}
@@ -591,5 +596,42 @@ func TestTheVaultSeesOnlyCiphertext(t *testing.T) {
 	}
 	if rep, err := st.Verify(); err != nil || !rep.OK() {
 		t.Fatalf("verify %+v %v", rep, err)
+	}
+}
+
+// Looking is not recording: a reader who names a workspace with no record gets
+// an error, and the vault makes no store for it, so no one can fill the vault's
+// disk with empty stores by asking about paths.
+func TestAReaderAskingAboutAnUnknownWorkspaceMakesNoStore(t *testing.T) {
+	socket, root := serve(t)
+	before, err := os.ReadDir(root)
+	must(t, err)
+	for range 5 {
+		if st, err := Open(socket, workspace(t), false); err == nil {
+			st.Close()
+			t.Fatal("a reader got a store for a workspace nobody recorded")
+		} else if !strings.Contains(err.Error(), "no record") {
+			t.Fatalf("the error does not say there is no record: %v", err)
+		}
+	}
+	after, err := os.ReadDir(root)
+	must(t, err)
+	if len(after) != len(before) {
+		t.Fatalf("the vault made %d stores for readers", len(after)-len(before))
+	}
+	// Once someone has recorded it, a reader may look.
+	ws := workspace(t)
+	w, err := Open(socket, ws, true)
+	must(t, err)
+	tree, _ := w.PutTree(nil)
+	if _, _, err := w.Append(store.Record{Kind: store.Snapshot, After: tree, Note: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	r, err := Open(socket, ws, false)
+	must(t, err)
+	defer r.Close()
+	if n := len(r.Records()); n != 1 {
+		t.Fatalf("the reader sees %d records, want 1", n)
 	}
 }
