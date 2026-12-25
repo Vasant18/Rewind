@@ -33,11 +33,22 @@ expect "no store yet is unknown" 2 "unknown: there is no store" "$check"
 [ ! -e "$work/store" ] || { echo "  FAIL: looking made the store"; fails=$((fails + 1)); }
 
 "$work/rewind" snapshot ws >/dev/null
-expect "one quiet snapshot is ok" 0 "ok records=1" "$check"
+expect "one quiet snapshot is ok" 0 "ok records=1 verified=chain" "$check"
 
 for i in $(seq 1 25); do rm ws/f$i.txt; done
 "$work/rewind" snapshot ws >/dev/null
 expect "mass deletion is halted" 1 "halted alarm=2 rule=delete act=pause" "$check"
+
+# The same history with its alarm edited to something harmless: the chain breaks.
+cp -R store store.edited
+python3 - store.edited/timeline <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().split("\n")
+lines[1] = lines[1].replace('"rule":"delete"', '"rule":"noted"', 1)
+open(p, "w").write("\n".join(lines))
+PY
+REWIND_STORE="$work/store.edited" expect "an edited alarm is unknown, not ok" 2 "unknown: " "$check"
 
 "$work/rewind" restore -before 2 >/dev/null
 expect "a restore alone does not clear it" 1 "halted" "$check"

@@ -100,6 +100,20 @@ func Exists(dir string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// Torn reports whether the timeline in dir ends in a line that does not check:
+// what a crash leaves, and what an edit of the newest record looks like. Open
+// would cut that line off. Torn reads the file and changes nothing, so a
+// monitor can ask before it opens a store it must not repair.
+func Torn(dir string) (bool, error) {
+	f, err := os.Open(filepath.Join(dir, timelineFile))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	t, err := readTimeline(f)
+	return t.torn, err
+}
+
 // Open opens the store in dir, creating it if needed, and takes its lock.
 func Open(dir string) (*Store, error) {
 	abs, err := filepath.Abs(dir)

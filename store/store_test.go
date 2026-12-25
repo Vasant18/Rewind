@@ -551,3 +551,47 @@ func TestAChainMakesAndChecksTheLines(t *testing.T) {
 		t.Error("parsed garbage")
 	}
 }
+
+func TestTornSeesADamagedLastLineAndChangesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "s")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, _ := s.PutTree(nil)
+	for range 3 {
+		if _, _, err := s.Append(Record{Kind: Snapshot, After: tree}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+
+	if torn, err := Torn(dir); err != nil || torn {
+		t.Fatalf("an intact timeline: torn %v, %v", torn, err)
+	}
+	path := filepath.Join(dir, "timeline")
+	whole, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSuffix(string(whole), "\n"), "\n")
+
+	// The last line half written: torn, and left as it is.
+	half := strings.Join(lines[:2], "\n") + "\n" + lines[2][:len(lines[2])/2] + "\n"
+	os.WriteFile(path, []byte(half), 0o600)
+	if torn, err := Torn(dir); err != nil || !torn {
+		t.Fatalf("a half-written last line: torn %v, %v", torn, err)
+	}
+	if now, _ := os.ReadFile(path); string(now) != half {
+		t.Fatal("Torn changed the file")
+	}
+
+	// A damaged line that is not the last cannot be a crash: an error.
+	broken := strings.Replace(lines[0], `"kind":"snapshot"`, `"kind":"restore"`, 1) + "\n" + strings.Join(lines[1:], "\n") + "\n"
+	os.WriteFile(path, []byte(broken), 0o600)
+	if _, err := Torn(dir); err == nil {
+		t.Fatal("an edited first record was not reported")
+	}
+
+	// No store: an error, and none made.
+	if _, err := Torn(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Fatal("no timeline, no error")
+	}
+}

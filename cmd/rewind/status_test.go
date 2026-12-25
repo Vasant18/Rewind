@@ -6,15 +6,19 @@ import (
 	"io"
 	stdlog "log"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Vasant18/rewind"
+	"github.com/Vasant18/rewind/anchor"
 	"github.com/Vasant18/rewind/detect"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
+	cpserver "github.com/Vasant18/veil/controlplane/server"
+	cpstore "github.com/Vasant18/veil/controlplane/store"
 )
 
 func okErr(t *testing.T, err error) {
@@ -76,7 +80,7 @@ func TestStatusSaysOkHaltedAndOkAgain(t *testing.T) {
 	okErr(t, err)
 	statusRecord(t, ws, st).Close()
 	st.Close()
-	if code, line := statusRun(t, dir); code != 0 || line != "ok records=1" {
+	if code, line := statusRun(t, dir); code != 0 || line != "ok records=1 verified=chain" {
 		t.Fatalf("a quiet store: %d %q", code, line)
 	}
 
@@ -87,7 +91,7 @@ func TestStatusSaysOkHaltedAndOkAgain(t *testing.T) {
 	statusRecord(t, ws, st).Close()
 	st.Close()
 	code, line := statusRun(t, dir)
-	if code != 1 || line != "halted alarm=2 rule=delete act=pause alarms=1 records=2" {
+	if code != 1 || line != "halted alarm=2 rule=delete act=pause alarms=1 records=2 verified=chain" {
 		t.Fatalf("after an alarm: %d %q", code, line)
 	}
 
@@ -203,7 +207,7 @@ func TestStatusThroughAVaultNeedsAWorkspaceAndMakesNoStore(t *testing.T) {
 	okErr(t, err)
 	statusRecord(t, ws, st).Close()
 	st.Close()
-	if code, line := statusRun(t, ""); code != 0 || line != "ok records=1" {
+	if code, line := statusRun(t, ""); code != 0 || line != "ok records=1 verified=chain" {
 		t.Fatalf("a recorded workspace: %d %q", code, line)
 	}
 	statusWipe(t, ws)
@@ -241,6 +245,207 @@ func TestAnAlarmFieldIsOneWordOnTheLine(t *testing.T) {
 	} {
 		if got := token(in); got != want {
 			t.Errorf("token(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// historyWithAnAlarm is a directory store whose timeline is snapshot, alarm,
+// resume, snapshot: the alarm is record 2.
+func historyWithAnAlarm(t *testing.T, opt rewind.Options) (dir, ws string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "store")
+	ws = statusFiles(t)
+	cfg := detect.Defaults()
+	opt.Detect = &cfg
+	open := func(f func(*rewind.Recorder)) {
+		st, err := store.Open(dir)
+		okErr(t, err)
+		rec, err := rewind.New(ws, st, opt)
+		okErr(t, err)
+		if f != nil {
+			f(rec)
+		}
+		rec.Close()
+		st.Close()
+	}
+	open(nil)
+	statusWipe(t, ws)
+	open(nil) // the alarm
+	open(func(r *rewind.Recorder) { okErr(t, r.Resume("alice looked at it")) })
+	return dir, ws
+}
+
+func timelineLines(t *testing.T, dir string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "timeline"))
+	okErr(t, err)
+	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+func writeTimeline(t *testing.T, dir string, lines []string) {
+	t.Helper()
+	okErr(t, os.WriteFile(filepath.Join(dir, "timeline"), []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+}
+
+func TestStatusDoesNotTrustAHistoryThatWasChanged(t *testing.T) {
+	statusSettings(t)
+
+	// The store as it was: the alarm was resumed, so it is fine, and verified.
+	dir, _ := historyWithAnAlarm(t, rewind.Options{})
+	if code, line := statusRun(t, dir); code != 0 || !strings.HasSuffix(line, "verified=chain") {
+		t.Fatalf("the untouched store: %d %q", code, line)
+	}
+
+	edit := func(name string, change func(dir string, lines []string)) {
+		t.Helper()
+		d := filepath.Join(t.TempDir(), "copy")
+		okErr(t, os.CopyFS(d, os.DirFS(dir)))
+		t.Cleanup(func() { os.Chmod(filepath.Join(d, "objects"), 0o700) })
+		change(d, timelineLines(t, d))
+		code, line := statusRun(t, d)
+		if code != 2 || !strings.HasPrefix(line, "unknown: ") {
+			t.Errorf("%s: exit %d, %q: a changed history must be unknown", name, code, line)
+		}
+	}
+	// An alarm record edited so it names a harmless rule.
+	edit("an edited alarm", func(d string, l []string) {
+		l[1] = strings.Replace(l[1], `"rule":"delete"`, `"rule":"noted"`, 1)
+		writeTimeline(t, d, l)
+	})
+	// An alarm record removed from the middle.
+	edit("a removed record", func(d string, l []string) {
+		writeTimeline(t, d, append(l[:1:1], l[2:]...))
+	})
+	// A store whose objects cannot be read at all.
+	edit("an unreadable object directory", func(d string, _ []string) {
+		okErr(t, os.Chmod(filepath.Join(d, "objects"), 0))
+	})
+	// An object the record refers to, damaged.
+	edit("a damaged object", func(d string, _ []string) {
+		var victim string
+		filepath.WalkDir(filepath.Join(d, "objects"), func(p string, e os.DirEntry, _ error) error {
+			if victim == "" && e.Type().IsRegular() {
+				victim = p
+			}
+			return nil
+		})
+		okErr(t, os.Chmod(victim, 0o600))
+		okErr(t, os.WriteFile(victim, []byte("not what was written"), 0o600))
+	})
+}
+
+func controlPlane(t *testing.T) *httptest.Server {
+	t.Helper()
+	const admin, planeToken = "admin-token-0123456789", "rewind-plane-token-0123"
+	db, err := cpstore.Open(filepath.Join(t.TempDir(), "cp.db"))
+	okErr(t, err)
+	srv, err := cpserver.New(db, admin, map[string]string{"laptop": planeToken})
+	okErr(t, err)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() { ts.Close(); db.Close() })
+	t.Setenv("REWIND_ANCHOR_TOKEN", planeToken)
+	return ts
+}
+
+// A cut tail leaves the chain whole, so only the control plane's copy can see
+// it: with -anchor it is unknown, without it the line says verified=chain only.
+func TestStatusHoldsTheRecordToItsAnchorsWhenOneIsGiven(t *testing.T) {
+	statusSettings(t)
+	ts := controlPlane(t)
+	client := anchor.New(ts.URL, "rewind-plane-token-0123")
+	dir, _ := historyWithAnAlarm(t, rewind.Options{Anchor: client})
+
+	anchorURL = ts.URL
+	if code, line := statusRun(t, dir); code != 0 || !strings.HasSuffix(line, "verified=chain+anchors") {
+		t.Fatalf("an anchored store: %d %q", code, line)
+	}
+
+	// Someone cuts the last two records, the alarm's resume and a snapshot,
+	// leaving the alarm that has not been resumed... or, worse, the quiet start.
+	cut := filepath.Join(t.TempDir(), "cut")
+	okErr(t, os.CopyFS(cut, os.DirFS(dir)))
+	writeTimeline(t, cut, timelineLines(t, cut)[:1])
+	anchorURL = ""
+	if code, line := statusRun(t, cut); code != 0 || !strings.HasSuffix(line, "verified=chain") {
+		t.Fatalf("a cut history without anchors reads as the chain alone can see it: %d %q", code, line)
+	}
+	anchorURL = ts.URL
+	if code, line := statusRun(t, cut); code != 2 || !strings.Contains(line, "anchors") {
+		t.Fatalf("a cut history held to its anchors: %d %q", code, line)
+	}
+
+	// A different store for the same workspace, put in its place.
+	swapped := filepath.Join(t.TempDir(), "swapped")
+	st, err := store.Open(swapped)
+	okErr(t, err)
+	cfg := detect.Defaults()
+	_, ws := historyWithAnAlarm(t, rewind.Options{Anchor: client})
+	rec, err := rewind.New(ws, st, rewind.Options{Detect: &cfg})
+	okErr(t, err)
+	rec.Close()
+	st.Close()
+	if code, line := statusRun(t, swapped); code != 2 || !strings.Contains(line, "anchors") {
+		t.Fatalf("a replaced store held to its anchors: %d %q", code, line)
+	}
+
+	// A control plane that cannot be reached is not a clean bill of health.
+	ts.Close()
+	if code, line := statusRun(t, dir); code != 2 || !strings.Contains(line, "anchors could not be checked") {
+		t.Fatalf("an unreachable control plane: %d %q", code, line)
+	}
+}
+
+// An alarm that is the newest record is the one to edit, and the store cuts a
+// last record that does not check off when it is opened, as crash recovery. A
+// status check must neither report ok over it nor do that cutting.
+func TestStatusDoesNotRepairOrTrustAnEditedNewestRecord(t *testing.T) {
+	statusSettings(t)
+	dir := filepath.Join(t.TempDir(), "store")
+	ws := statusFiles(t)
+	cfg := detect.Defaults()
+	for i := range 2 {
+		if i == 1 {
+			statusWipe(t, ws)
+		}
+		st, err := store.Open(dir)
+		okErr(t, err)
+		rec, err := rewind.New(ws, st, rewind.Options{Detect: &cfg})
+		okErr(t, err)
+		rec.Close()
+		st.Close()
+	}
+	if code, line := statusRun(t, dir); code != 1 || !strings.Contains(line, "alarm=2") {
+		t.Fatalf("the unedited store: %d %q", code, line)
+	}
+
+	for name, c := range map[string]struct {
+		damage  func(last string) string
+		newline bool // whether the file still ends in one, as it does after an edit but not after a crash
+	}{
+		"an edited alarm":     {func(l string) string { return strings.Replace(l, `"rule":"delete"`, `"rule":"noted"`, 1) }, true},
+		"a crash-torn line":   {func(l string) string { return l[:len(l)/2] }, false},
+		"a line with no hash": {func(l string) string { return strings.SplitN(l, " ", 2)[1] }, true},
+	} {
+		d := filepath.Join(t.TempDir(), "copy")
+		okErr(t, os.CopyFS(d, os.DirFS(dir)))
+		lines := timelineLines(t, d)
+		lines[len(lines)-1] = c.damage(lines[len(lines)-1])
+		raw := strings.Join(lines, "\n")
+		if c.newline {
+			raw += "\n"
+		}
+		okErr(t, os.WriteFile(filepath.Join(d, "timeline"), []byte(raw), 0o600))
+		before, err := os.ReadFile(filepath.Join(d, "timeline"))
+		okErr(t, err)
+
+		code, line := statusRun(t, d)
+		if code != 2 || !strings.Contains(line, "newest record") {
+			t.Errorf("%s: exit %d, %q: want unknown", name, code, line)
+		}
+		after, err := os.ReadFile(filepath.Join(d, "timeline"))
+		okErr(t, err)
+		if !bytes.Equal(before, after) {
+			t.Errorf("%s: status changed the timeline, and with it the evidence", name)
 		}
 	}
 }
