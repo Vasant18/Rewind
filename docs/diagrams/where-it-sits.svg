@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1592" height="836" viewBox="4 40 1592 836" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="40" width="1592" height="836" fill="#1e1e1e"/>
+<rect x="40" y="240" width="300" height="220" rx="2" fill="#2a2336" stroke="#7a5ad0" stroke-width="1.6"/>
+<rect x="40" y="226" width="144.66015625" height="28" fill="#7a5ad0"/>
+<text x="51" y="245" font-size="14" font-weight="600" fill="#f4f0ff">VEIL control plane</text>
+<rect x="420" y="90" width="560" height="520" rx="2" fill="#2b2620" stroke="#e8761a" stroke-width="1.6"/>
+<rect x="420" y="76" width="127.52734375" height="28" fill="#ff8a1f"/>
+<text x="431" y="95" font-size="14" font-weight="600" fill="#1e1e1e">Your agent host</text>
+<rect x="1060" y="90" width="500" height="520" rx="2" fill="#1f2b24" stroke="#35b25c" stroke-width="1.6"/>
+<rect x="1060" y="76" width="260.8359375" height="28" fill="#3fbf66"/>
+<text x="1071" y="95" font-size="14" font-weight="600" fill="#102016">Where the record lives: one of three</text>
+<rect x="1060" y="690" width="500" height="150" rx="2" fill="#1f262e" stroke="#3d8bd6" stroke-width="1.6"/>
+<rect x="1060" y="676" width="134.01171875" height="28" fill="#4da3f0"/>
+<text x="1071" y="695" font-size="14" font-weight="600" fill="#10202e">People and tools</text>
+<rect x="60" y="298" width="260" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="74" y="326.0" font-size="15" font-weight="600" fill="#ececec">Anchors</text>
+<text x="74" y="350.0" font-size="12" fill="#a3a3aa">keeps the hash of every record</text>
+<text x="74" y="366.0" font-size="12" fill="#a3a3aa">where the store cannot reach</text>
+<text x="74" y="382.0" font-size="12" fill="#a3a3aa">a rewritten history is caught</text>
+<rect x="450" y="140" width="500" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="464" y="168.0" font-size="15" font-weight="600" fill="#ececec">Your agent</text>
+<text x="464" y="192.0" font-size="12" fill="#a3a3aa">a WAYNE agent, or any process that edits files</text>
+<text x="464" y="208.0" font-size="12" fill="#a3a3aa">its tools: write, move, delete, a shell, tickets</text>
+<rect x="450" y="298" width="500" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="464" y="326.0" font-size="15" font-weight="600" fill="#ececec">Rewind recorder</text>
+<text x="464" y="350.0" font-size="12" fill="#a3a3aa">wraps every tool that can change something</text>
+<text x="464" y="366.0" font-size="12" fill="#a3a3aa">snapshot before and after, the detector, pause or stop</text>
+<text x="464" y="382.0" font-size="12" fill="#a3a3aa">runs inside the agent&#x27;s process</text>
+<rect x="450" y="470" width="230" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="464" y="498.0" font-size="15" font-weight="600" fill="#ececec">Workspace</text>
+<text x="464" y="522.0" font-size="12" fill="#a3a3aa">the files the agent works on</text>
+<text x="464" y="538.0" font-size="12" fill="#a3a3aa">restored exactly, by hash</text>
+<rect x="720" y="470" width="230" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="734" y="498.0" font-size="15" font-weight="600" fill="#ececec">rewind snapshot on a timer</text>
+<text x="734" y="522.0" font-size="12" fill="#a3a3aa">for agents Rewind cannot wrap</text>
+<text x="734" y="538.0" font-size="12" fill="#a3a3aa">records what changed since last time</text>
+<rect x="1090" y="140" width="440" height="99" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="1104" y="168.0" font-size="15" font-weight="600" fill="#ececec">Vault: rewindd</text>
+<text x="1104" y="192.0" font-size="12" fill="#a3a3aa">runs as its own user and owns the stores</text>
+<text x="1104" y="208.0" font-size="12" fill="#a3a3aa">the agent&#x27;s user can add and read, never change or delete</text>
+<text x="1104" y="224.0" font-size="12" fill="#a3a3aa">with a key, records are encrypted before they reach it</text>
+<rect x="1090" y="290" width="440" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1104" y="318.0" font-size="15" font-weight="600" fill="#ececec">ARK cluster</text>
+<text x="1104" y="342.0" font-size="12" fill="#a3a3aa">immutable, replicated storage on three or more machines</text>
+<text x="1104" y="358.0" font-size="12" fill="#a3a3aa">every record locked for as long as you set</text>
+<text x="1104" y="374.0" font-size="12" fill="#a3a3aa">survives the loss of a node</text>
+<rect x="1090" y="440" width="440" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="1104" y="468.0" font-size="15" font-weight="600" fill="#ececec">A directory</text>
+<text x="1104" y="492.0" font-size="12" fill="#a3a3aa">outside the workspace; fine for trying Rewind</text>
+<text x="1104" y="508.0" font-size="12" fill="#a3a3aa">a shell running as the same user can delete it</text>
+<rect x="1090" y="740" width="440" height="83" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1104" y="768.0" font-size="15" font-weight="600" fill="#ececec">Operators and monitoring</text>
+<text x="1104" y="792.0" font-size="12" fill="#a3a3aa">rewind log, show, restore, resume; the investigator</text>
+<text x="1104" y="808.0" font-size="12" fill="#a3a3aa">rewind-check.sh from cron: exit 0 ok, 1 halted, 2 unknown</text>
+<path d="M700.0,223 L700.0,298" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M700.0,298.0 L696.0,289.0 L704.0,289.0 Z" fill="#9a9aa0"/>
+<path d="M565.0,397 L565.0,470" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M565.0,470.0 L561.0,461.0 L569.0,461.0 Z" fill="#9a9aa0"/>
+<path d="M450,347.5 L320,347.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-dasharray="7 5" stroke-linejoin="round"/>
+<path d="M320.0,347.5 L329.0,343.4 L329.0,351.6 Z" fill="#9a9aa0"/>
+<path d="M950,347.5 L1060,347.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1060.0,347.5 L1051.0,351.6 L1051.0,343.4 Z" fill="#9a9aa0"/>
+<path d="M950,511.5 L1060,511.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1060.0,511.5 L1051.0,515.5 L1051.0,507.4 Z" fill="#9a9aa0"/>
+<path d="M1310.0,740 L1310.0,610" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1310.0,610.0 L1314.0,619.0 L1306.0,619.0 Z" fill="#9a9aa0"/>
+<rect x="670.6484375" y="250.5" width="58.703125" height="20" fill="#2b2620"/>
+<text x="700.0" y="265.0" font-size="12" text-anchor="middle" fill="#dcdcdf">tool calls</text>
+<rect x="512.62890625" y="423.5" width="104.7421875" height="20" fill="#2b2620"/>
+<text x="565.0" y="438.0" font-size="12" text-anchor="middle" fill="#dcdcdf">snapshot, restore</text>
+<rect x="340.970703125" y="337.5" width="88.05859375" height="20" fill="#1e1e1e"/>
+<text x="385.0" y="352.0" font-size="12" text-anchor="middle" fill="#dcdcdf">record hashes</text>
+<rect x="971.978515625" y="337.5" width="66.04296875" height="20" fill="#1e1e1e"/>
+<text x="1005.0" y="352.0" font-size="12" text-anchor="middle" fill="#dcdcdf">the record</text>
+<rect x="971.642578125" y="501.5" width="66.71484375" height="20" fill="#1e1e1e"/>
+<text x="1005.0" y="516.0" font-size="12" text-anchor="middle" fill="#dcdcdf">snapshots</text>
+<rect x="1269.974609375" y="665.0" width="80.05078125" height="20" fill="#1e1e1e"/>
+<text x="1310.0" y="679.5" font-size="12" text-anchor="middle" fill="#dcdcdf">read, restore</text>
+</svg>

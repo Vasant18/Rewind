@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1592" height="716" viewBox="4 20 1592 716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="20" width="1592" height="716" fill="#1e1e1e"/>
+<rect x="40" y="70" width="1190" height="170" rx="2" fill="#2f2224" stroke="#e5484d" stroke-width="1.6"/>
+<rect x="40" y="56" width="88.13671875" height="28" fill="#e5484d"/>
+<text x="51" y="75" font-size="14" font-weight="600" fill="#fff1f1">The alarm</text>
+<rect x="40" y="300" width="1190" height="170" rx="2" fill="#1f262e" stroke="#3d8bd6" stroke-width="1.6"/>
+<rect x="40" y="286" width="182.98046875" height="28" fill="#4da3f0"/>
+<text x="51" y="305" font-size="14" font-weight="600" fill="#10202e">Find out what happened</text>
+<rect x="40" y="530" width="1190" height="170" rx="2" fill="#1f2b24" stroke="#35b25c" stroke-width="1.6"/>
+<rect x="40" y="516" width="92.796875" height="28" fill="#3fbf66"/>
+<text x="51" y="535" font-size="14" font-weight="600" fill="#102016">Put it back</text>
+<text x="1294" y="98" font-size="14" fill="#a3a3aa">A restore guarantees</text>
+<rect x="1290" y="110" width="270" height="160" fill="#181818" stroke="#4a4a4e" stroke-width="1.2"/>
+<rect x="1300" y="122" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="142" font-size="13" fill="#ececec">the workspace equals the target</text>
+<rect x="1300" y="159" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="179" font-size="13" fill="#ececec">or an error names the paths</text>
+<rect x="1300" y="196" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="216" font-size="13" fill="#ececec">the chain still verifies</text>
+<rect x="1300" y="233" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="253" font-size="13" fill="#ececec">it can be undone</text>
+<rect x="70" y="115" width="190" height="99" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="84" y="143.0" font-size="15" font-weight="600" fill="#ececec">A rule fires</text>
+<text x="84" y="167.0" font-size="12" fill="#a3a3aa">three files rewritten into</text>
+<text x="84" y="183.0" font-size="12" fill="#a3a3aa">random-looking bytes</text>
+<rect x="296" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="143.0" font-size="15" font-weight="600" fill="#ececec">The run is held</text>
+<text x="310" y="167.0" font-size="12" fill="#a3a3aa">pause: changes refused</text>
+<text x="310" y="183.0" font-size="12" fill="#a3a3aa">stop: the run ends</text>
+<rect x="522" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="536" y="143.0" font-size="15" font-weight="600" fill="#ececec">A person is told</text>
+<text x="536" y="167.0" font-size="12" fill="#a3a3aa">OnStop in your agent, or</text>
+<text x="536" y="183.0" font-size="12" fill="#a3a3aa">rewind-check.sh exits 1</text>
+<rect x="70" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="373.0" font-size="15" font-weight="600" fill="#ececec">Read the timeline</text>
+<text x="84" y="397.0" font-size="12" fill="#a3a3aa">rewind log, show, diff</text>
+<text x="84" y="413.0" font-size="12" fill="#a3a3aa">the call and what it changed</text>
+<rect x="296" y="345" width="190" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="310" y="373.0" font-size="15" font-weight="600" fill="#ececec">Triage, no model</text>
+<text x="310" y="397.0" font-size="12" fill="#a3a3aa">names the first bad step;</text>
+<text x="310" y="413.0" font-size="12" fill="#a3a3aa">honest edits are not blamed</text>
+<rect x="522" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="536" y="373.0" font-size="15" font-weight="600" fill="#ececec">Investigator</text>
+<text x="536" y="397.0" font-size="12" fill="#a3a3aa">a WAYNE agent, read-only</text>
+<text x="536" y="413.0" font-size="12" fill="#a3a3aa">tools; evidence is data</text>
+<rect x="748" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="762" y="373.0" font-size="15" font-weight="600" fill="#ececec">A proposal only</text>
+<text x="762" y="397.0" font-size="12" fill="#a3a3aa">checked against the timeline;</text>
+<text x="762" y="413.0" font-size="12" fill="#a3a3aa">Rewind builds the command</text>
+<rect x="70" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="603.0" font-size="15" font-weight="600" fill="#ececec">Dry run</text>
+<text x="84" y="627.0" font-size="12" fill="#a3a3aa">restore -before N -dry-run</text>
+<text x="84" y="643.0" font-size="12" fill="#a3a3aa">lists every change</text>
+<rect x="296" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="603.0" font-size="15" font-weight="600" fill="#ececec">Undos you approve</text>
+<text x="310" y="627.0" font-size="12" fill="#a3a3aa">opened tickets are closed,</text>
+<text x="310" y="643.0" font-size="12" fill="#a3a3aa">newest first, if you agree</text>
+<rect x="522" y="575" width="190" height="99" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="536" y="603.0" font-size="15" font-weight="600" fill="#ececec">Restore</text>
+<text x="536" y="627.0" font-size="12" fill="#a3a3aa">exact, through os.Root;</text>
+<text x="536" y="643.0" font-size="12" fill="#a3a3aa">-only-agent keeps edits</text>
+<rect x="748" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="762" y="603.0" font-size="15" font-weight="600" fill="#ececec">Checked by hash</text>
+<text x="762" y="627.0" font-size="12" fill="#a3a3aa">snapshotted again and held</text>
+<text x="762" y="643.0" font-size="12" fill="#a3a3aa">to the plan, path by path</text>
+<rect x="974" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="988" y="603.0" font-size="15" font-weight="600" fill="#ececec">Resume or close</text>
+<text x="988" y="627.0" font-size="12" fill="#a3a3aa">rewind resume -note says</text>
+<text x="988" y="643.0" font-size="12" fill="#a3a3aa">who and why; recorded</text>
+<rect x="1290" y="330" width="270" height="115" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="1304" y="358.0" font-size="15" font-weight="600" fill="#ececec">What it cannot take back</text>
+<text x="1304" y="382.0" font-size="12" fill="#a3a3aa">a sent email, a deleted remote</text>
+<text x="1304" y="398.0" font-size="12" fill="#a3a3aa">record: listed as irreversible,</text>
+<text x="1304" y="414.0" font-size="12" fill="#a3a3aa">never skipped in silence,</text>
+<text x="1304" y="430.0" font-size="12" fill="#a3a3aa">unless that tool has an undo.</text>
+<path d="M260,164.5 L296,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,164.5 L287.0,168.6 L287.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M486,164.5 L522,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,164.5 L513.0,168.6 L513.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M260,394.5 L296,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,394.5 L287.0,398.6 L287.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M486,394.5 L522,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,394.5 L513.0,398.6 L513.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M712,394.5 L748,394.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,394.5 L739.0,398.6 L739.0,390.4 Z" fill="#9a9aa0"/>
+<path d="M617.0,214 L617.0,300" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M617.0,300.0 L613.0,291.0 L621.0,291.0 Z" fill="#9a9aa0"/>
+<path d="M260,624.5 L296,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,624.5 L287.0,628.5 L287.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M486,624.5 L522,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,624.5 L513.0,628.5 L513.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M712,624.5 L748,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,624.5 L739.0,628.5 L739.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M938,624.5 L974,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M974.0,624.5 L965.0,628.5 L965.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M843.0,444 L843.0,530" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M843.0,530.0 L839.0,521.0 L847.0,521.0 Z" fill="#9a9aa0"/>
+<rect x="582.306640625" y="247.0" width="69.38671875" height="20" fill="#1e1e1e"/>
+<text x="617.0" y="261.5" font-size="12" text-anchor="middle" fill="#dcdcdf">investigate</text>
+<rect x="797.958984375" y="477.0" width="90.08203125" height="20" fill="#1e1e1e"/>
+<text x="843.0" y="491.5" font-size="12" text-anchor="middle" fill="#dcdcdf">choose a point</text>
+</svg>

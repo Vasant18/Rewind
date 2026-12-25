@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1592" height="716" viewBox="4 20 1592 716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect x="4" y="20" width="1592" height="716" fill="#1e1e1e"/>
+<rect x="40" y="70" width="1190" height="170" rx="2" fill="#2b2620" stroke="#e8761a" stroke-width="1.6"/>
+<rect x="40" y="56" width="324.6171875" height="28" fill="#ff8a1f"/>
+<text x="51" y="75" font-size="14" font-weight="600" fill="#1e1e1e">Around every call that can change something</text>
+<rect x="40" y="300" width="1190" height="170" rx="2" fill="#2f2224" stroke="#e5484d" stroke-width="1.6"/>
+<rect x="40" y="286" width="154.25390625" height="28" fill="#e5484d"/>
+<text x="51" y="305" font-size="14" font-weight="600" fill="#fff1f1">What an alarm does</text>
+<rect x="40" y="530" width="1190" height="170" rx="2" fill="#2a2336" stroke="#7a5ad0" stroke-width="1.6"/>
+<rect x="40" y="516" width="114.59765625" height="28" fill="#7a5ad0"/>
+<text x="51" y="535" font-size="14" font-weight="600" fill="#f4f0ff">Between calls</text>
+<text x="1294" y="98" font-size="14" fill="#a3a3aa">Held for every record</text>
+<rect x="1290" y="110" width="270" height="160" fill="#181818" stroke="#4a4a4e" stroke-width="1.2"/>
+<rect x="1300" y="122" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="142" font-size="13" fill="#ececec">each record hashes the one before</text>
+<rect x="1300" y="159" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="179" font-size="13" fill="#ececec">no record without its snapshot</text>
+<rect x="1300" y="196" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="216" font-size="13" fill="#ececec">unrecordable calls are refused</text>
+<rect x="1300" y="233" width="250" height="31" rx="5" fill="#1f1f20" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="1312" y="253" font-size="13" fill="#ececec">read-only tools run in parallel</text>
+<rect x="70" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="143.0" font-size="15" font-weight="600" fill="#ececec">Snapshot before</text>
+<text x="84" y="167.0" font-size="12" fill="#a3a3aa">only changed files are read</text>
+<text x="84" y="183.0" font-size="12" fill="#a3a3aa">named by hash, written once</text>
+<rect x="296" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="143.0" font-size="15" font-weight="600" fill="#ececec">Run the tool</text>
+<text x="310" y="167.0" font-size="12" fill="#a3a3aa">WAYNE&#x27;s call, with its timeout</text>
+<text x="310" y="183.0" font-size="12" fill="#a3a3aa">a call key ties it to the journal</text>
+<rect x="522" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="536" y="143.0" font-size="15" font-weight="600" fill="#ececec">Snapshot after</text>
+<text x="536" y="167.0" font-size="12" fill="#a3a3aa">the same cheap walk</text>
+<text x="536" y="183.0" font-size="12" fill="#a3a3aa">the difference is the call</text>
+<rect x="748" y="115" width="190" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="762" y="143.0" font-size="15" font-weight="600" fill="#ececec">Check</text>
+<text x="762" y="167.0" font-size="12" fill="#a3a3aa">adds up the last 10 steps</text>
+<text x="762" y="183.0" font-size="12" fill="#a3a3aa">six rules: see below</text>
+<rect x="974" y="115" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="988" y="143.0" font-size="15" font-weight="600" fill="#ececec">Append</text>
+<text x="988" y="167.0" font-size="12" fill="#a3a3aa">one line: the record&#x27;s hash,</text>
+<text x="988" y="183.0" font-size="12" fill="#a3a3aa">then the record itself</text>
+<rect x="70" y="345" width="190" height="99" rx="7" fill="#1b2c21" stroke="#35b25c" stroke-width="2"/>
+<text x="84" y="373.0" font-size="15" font-weight="600" fill="#ececec">Log</text>
+<text x="84" y="397.0" font-size="12" fill="#a3a3aa">a new key or token in a file:</text>
+<text x="84" y="413.0" font-size="12" fill="#a3a3aa">noted, the run goes on</text>
+<rect x="296" y="345" width="190" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="310" y="373.0" font-size="15" font-weight="600" fill="#ececec">Pause</text>
+<text x="310" y="397.0" font-size="12" fill="#a3a3aa">delete, rename, edits to</text>
+<text x="310" y="413.0" font-size="12" fill="#a3a3aa">protected paths: refused</text>
+<text x="310" y="429.0" font-size="12" fill="#a3a3aa">until rewind resume</text>
+<rect x="522" y="345" width="190" height="99" rx="7" fill="#331f21" stroke="#e5484d" stroke-width="2"/>
+<text x="536" y="373.0" font-size="15" font-weight="600" fill="#ececec">Stop</text>
+<text x="536" y="397.0" font-size="12" fill="#a3a3aa">encrypt, or a honey file:</text>
+<text x="536" y="413.0" font-size="12" fill="#a3a3aa">the run ends; it cannot</text>
+<text x="536" y="429.0" font-size="12" fill="#a3a3aa">be asked away</text>
+<rect x="748" y="345" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="762" y="373.0" font-size="15" font-weight="600" fill="#ececec">Pauses survive</text>
+<text x="762" y="397.0" font-size="12" fill="#a3a3aa">read back from the timeline:</text>
+<text x="762" y="413.0" font-size="12" fill="#a3a3aa">a restart does not lift one</text>
+<rect x="70" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="84" y="603.0" font-size="15" font-weight="600" fill="#ececec">Another process edits</text>
+<text x="84" y="627.0" font-size="12" fill="#a3a3aa">a person, a build, a process</text>
+<text x="84" y="643.0" font-size="12" fill="#a3a3aa">the agent left running</text>
+<rect x="296" y="575" width="190" height="99" rx="7" fill="#262627" stroke="#8c8c92" stroke-width="1.2"/>
+<text x="310" y="603.0" font-size="15" font-weight="600" fill="#ececec">Next snapshot sees it</text>
+<text x="310" y="627.0" font-size="12" fill="#a3a3aa">recorded as drift, so the agent</text>
+<text x="310" y="643.0" font-size="12" fill="#a3a3aa">is not blamed; even while off</text>
+<rect x="522" y="575" width="190" height="99" rx="7" fill="#2d2418" stroke="#e8761a" stroke-width="2"/>
+<text x="536" y="603.0" font-size="15" font-weight="600" fill="#ececec">The same rules run</text>
+<text x="536" y="627.0" font-size="12" fill="#a3a3aa">delete, encrypt, rename,</text>
+<text x="536" y="643.0" font-size="12" fill="#a3a3aa">canary: a halt stops the</text>
+<text x="536" y="659.0" font-size="12" fill="#a3a3aa">next call before it starts</text>
+<rect x="1290" y="380" width="270" height="99" rx="7" fill="#1a2c2c" stroke="#22a6a6" stroke-width="2"/>
+<text x="1304" y="408.0" font-size="15" font-weight="600" fill="#ececec">A restore is a record too</text>
+<text x="1304" y="432.0" font-size="12" fill="#a3a3aa">so it can be taken back the</text>
+<text x="1304" y="448.0" font-size="12" fill="#a3a3aa">same way, and the chain</text>
+<text x="1304" y="464.0" font-size="12" fill="#a3a3aa">still verifies.</text>
+<path d="M260,164.5 L296,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,164.5 L287.0,168.6 L287.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M486,164.5 L522,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,164.5 L513.0,168.6 L513.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M712,164.5 L748,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M748.0,164.5 L739.0,168.6 L739.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M938,164.5 L974,164.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M974.0,164.5 L965.0,168.6 L965.0,160.4 Z" fill="#9a9aa0"/>
+<path d="M843.0,214 L843.0,300" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M843.0,300.0 L839.0,291.0 L847.0,291.0 Z" fill="#9a9aa0"/>
+<path d="M260,624.5 L296,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M296.0,624.5 L287.0,628.5 L287.0,620.5 Z" fill="#9a9aa0"/>
+<path d="M486,624.5 L522,624.5" fill="none" stroke="#9a9aa0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M522.0,624.5 L513.0,628.5 L513.0,620.5 Z" fill="#9a9aa0"/>
+<rect x="821.994140625" y="247.0" width="42.01171875" height="20" fill="#1e1e1e"/>
+<text x="843.0" y="261.5" font-size="12" text-anchor="middle" fill="#dcdcdf">alarm</text>
+</svg>
