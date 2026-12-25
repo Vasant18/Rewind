@@ -28,6 +28,7 @@ import (
 
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/detect"
+	"github.com/Vasant18/rewind/internal/buildinfo"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
 	"github.com/Vasant18/wayne/tool"
@@ -43,7 +44,12 @@ func main() {
 	prof := flag.String("cpuprofile", "", "write a CPU profile to `FILE`")
 	flag.BoolVar(&useVault, "vault", false, "keep the store in a vault, served in this process")
 	flag.BoolVar(&encrypt, "encrypt", false, "encrypt the store to a fresh key")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("rewind-bench"))
+		return
+	}
 	if *prof != "" {
 		f, err := os.Create(*prof)
 		if err == nil {

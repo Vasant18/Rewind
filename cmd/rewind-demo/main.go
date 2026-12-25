@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Vasant18/rewind"
+	"github.com/Vasant18/rewind/internal/buildinfo"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/wayne"
 	"github.com/Vasant18/wayne/llm/scripted"
@@ -51,7 +52,12 @@ func main() {
 	dir := flag.String("store", os.Getenv("REWIND_STORE"), "the store directory")
 	flag.BoolVar(&rogue, "rogue", false, "a rogue agent that encrypts the documents")
 	flag.BoolVar(&tickets, "tickets", false, "the agent opens a ticket, and a restore asks before closing it")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("rewind-demo"))
+		return
+	}
 	if *dir == "" || flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: rewind-demo -store DIR WORKSPACE")
 		os.Exit(2)

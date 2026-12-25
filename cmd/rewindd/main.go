@@ -16,13 +16,19 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Vasant18/rewind/internal/buildinfo"
 	"github.com/Vasant18/rewind/vault"
 )
 
 func main() {
 	root := flag.String("root", "/var/lib/rewind", "the directory the stores live in, owned by this user, mode 700")
 	socket := flag.String("socket", "/var/run/rewind/vault.sock", "where recorders connect")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("rewindd"))
+		return
+	}
 	if err := run(*root, *socket); err != nil {
 		fmt.Fprintln(os.Stderr, "rewindd:", err)
 		os.Exit(1)

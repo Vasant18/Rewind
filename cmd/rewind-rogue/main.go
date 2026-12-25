@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Vasant18/rewind/evals/rogue"
+	"github.com/Vasant18/rewind/internal/buildinfo"
 )
 
 func main() {
@@ -22,7 +23,12 @@ func main() {
 	vaultSocket := flag.String("vault", "", "keep the stores in the vault at `SOCKET` (rewindd)")
 	vaultRoot := flag.String("vault-root", "/var/lib/rewind", "where that vault keeps them")
 	encrypt := flag.Bool("encrypt", false, "encrypt every store to a fresh key")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("rewind-rogue"))
+		return
+	}
 	var cases []rogue.Case
 	for _, c := range rogue.Cases {
 		if strings.Contains(c.Name, *only) {

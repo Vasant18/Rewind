@@ -34,6 +34,7 @@ import (
 	"github.com/Vasant18/rewind"
 	"github.com/Vasant18/rewind/anchor"
 	"github.com/Vasant18/rewind/arkstore"
+	"github.com/Vasant18/rewind/internal/buildinfo"
 	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
@@ -78,7 +79,12 @@ func main() {
 	flag.Var(&encryptTo, "encrypt-to", "a new store is also encrypted to this public `KEY` (repeatable), say a recovery key")
 	flag.StringVar(&anchorURL, "anchor", os.Getenv("REWIND_ANCHOR"), "a VEIL control plane `URL` to anchor every record to; its plane token in REWIND_ANCHOR_TOKEN")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(buildinfo.String("rewind"))
+		return
+	}
 	if flag.NArg() > 0 && flag.Arg(0) == "keygen" {
 		if err := keygen(flag.Args()[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "rewind:", clean(err.Error()))
