@@ -63,7 +63,7 @@ const usage = `usage: rewind [-store DIR | -vault SOCKET -workspace DIR | -ark U
   -encrypt-to PUBKEY adds another recipient, say a recovery key.
   -ark URL,... keeps the store on an ARK cluster (its metadata replicas; the
   cluster token is in ARK_TOKEN), under -ark-name; -ark-dir is where the stat
-  cache stays on this machine, and -ark-lock (30d) keeps every record from
+  cache stays on this machine, and -ark-lock (720h) keeps every record from
   being forgotten for that long. One writer at a time.
   -anchor URL sends every record's hash to a VEIL control plane, and makes
   verify hold the store to it; the plane's token is in REWIND_ANCHOR_TOKEN.
