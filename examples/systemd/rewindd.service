@@ -1,0 +1,27 @@
+[Unit]
+Description=Rewind vault: keeps agents' records where the agents cannot reach them
+Documentation=https://github.com/Vasant18/Rewind
+After=network.target
+
+[Service]
+# A user of its own that owns the stores and nothing else: create it with
+#   useradd --system --no-create-home --shell /usr/sbin/nologin rewind
+User=rewind
+Group=rewind
+# /run/rewind (the socket, mode 755) and /var/lib/rewind (the stores, mode 700)
+# are made and owned by the user above.
+RuntimeDirectory=rewind
+RuntimeDirectoryMode=0755
+StateDirectory=rewind
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/rewindd -root /var/lib/rewind -socket /run/rewind/vault.sock
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

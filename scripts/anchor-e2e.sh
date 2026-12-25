@@ -4,13 +4,13 @@
 # store is attacked by someone who can write it: a rewrite with every hash
 # recomputed, records cut from the end, the store swapped for a fresh one.
 # Each verifies clean on its own; each is caught against the anchors.
-# Needs VEIL cloned next to this repository (../veil).
+# VEIL's control plane is built from the tagged module. Port 18797.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 cd "$work"
-(cd "$root/../veil/controlplane" && go build -o "$work/veilcp" ./cmd/veilcp)
+(cd "$root" && go build -o "$work/veilcp" github.com/Vasant18/veil/controlplane/cmd/veilcp)
 (cd "$root" && go build -o "$work/rewind" ./cmd/rewind)
 
 export REWIND_ANCHOR_TOKEN=rewind-plane-token-0123456789

@@ -1,0 +1,35 @@
+# The vault and an agent's container, as two users that cannot see each
+# other's files. The agent can add to its record and read it back; it cannot
+# change or delete it, because the stores live in a volume only the vault mounts.
+#
+#   docker compose up -d --build
+#   docker compose exec agent sh          # the agent's shell, as user "agent"
+#
+# No host ports are opened: the two containers talk over a unix socket in a
+# shared volume.
+services:
+  vault:
+    build: .
+    image: rewind:latest
+    user: "10001"
+    restart: unless-stopped
+    volumes:
+      - vault-data:/var/lib/rewind
+      - vault-run:/run/rewind
+
+  agent:
+    image: rewind:latest
+    user: "10002"
+    entrypoint: ["sleep", "infinity"]
+    environment:
+      REWIND_VAULT: /run/rewind/vault.sock
+    volumes:
+      - vault-run:/run/rewind
+      - work:/work
+    depends_on:
+      - vault
+
+volumes:
+  vault-data:
+  vault-run:
+  work:

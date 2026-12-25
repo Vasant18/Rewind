@@ -1,0 +1,6 @@
+.git
+bin
+dist
+/rewind
+/rewind-demo
+node_modules

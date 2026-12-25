@@ -3,8 +3,8 @@
 # of them the metadata), rewind recording a workspace into it, the workspace
 # damaged, a node killed with kill -9, and the workspace restored from the
 # cluster by a rewind that has never seen the store: its record, its objects and
-# its chain all come from the catalog. Needs ARK cloned next to this repository
-# (../ark). Ports 17661 to 17665.
+# its chain all come from the catalog. ARK is built from the tagged module.
+# Ports 17661 to 17665.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -14,7 +14,7 @@ cleanup() {
   chmod -R u+w "$work"; rm -rf "$work"
 }
 trap cleanup EXIT
-(cd "$root/../ark" && go build -o "$work/bin/" ./cmd/...)
+(cd "$root" && go build -o "$work/bin/" github.com/Vasant18/ark/cmd/ark github.com/Vasant18/ark/cmd/arknode)
 (cd "$root" && go build -o "$work/bin/rewind" ./cmd/rewind)
 export ARK_TOKEN=rewind-ark-token-0123456789
 port() { echo $((17660 + $1)); }

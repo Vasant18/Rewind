@@ -1,0 +1,13 @@
+[Unit]
+Description=Rewind snapshot of an agent's workspace
+Documentation=https://github.com/Vasant18/Rewind
+
+[Service]
+Type=oneshot
+# Run as the user the agent runs as, so the vault knows whose record this is.
+User=agent
+Environment=REWIND_VAULT=/run/rewind/vault.sock
+# Add REWIND_KEY=... to encrypt the record, REWIND_ANCHOR=... and
+# REWIND_ANCHOR_TOKEN=... to anchor it in a VEIL control plane.
+EnvironmentFile=-/etc/rewind/agent.env
+ExecStart=/usr/local/bin/rewind snapshot /srv/agent/workspace
