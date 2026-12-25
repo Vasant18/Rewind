@@ -3,9 +3,9 @@ module github.com/Vasant18/rewind
 go 1.27.4
 
 require (
-	github.com/Vasant18/ark v0.0.0
-	github.com/Vasant18/veil/controlplane v0.0.0
-	github.com/Vasant18/wayne v0.0.0
+	github.com/Vasant18/ark v0.1.0
+	github.com/Vasant18/veil/controlplane v0.1.0
+	github.com/Vasant18/wayne v0.1.0
 	github.com/anthropics/anthropic-sdk-go v1.84.0
 )
 
@@ -47,9 +47,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace github.com/Vasant18/ark => ../ark
-
-replace github.com/Vasant18/wayne => ../wayne
-
-replace github.com/Vasant18/veil/controlplane => ../veil/controlplane

@@ -1,2 +1,5 @@
 /rewind
 /rewind-demo
+/dist/
+go.work
+go.work.sum
