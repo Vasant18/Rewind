@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Vasant18/rewind/internal/printable"
 	"github.com/Vasant18/rewind/store"
 )
 
@@ -292,7 +293,7 @@ func (v *Vault) Hello(a HelloArgs, _ *struct{}) error {
 			return fmt.Errorf("process %d is recording %s; restart rewindd to clear a lease it should not hold", w.peer.pid, a.Workspace)
 		}
 		sh.writer = v
-		s.log.Printf("writer for %s: uid %d, pid %d", a.Workspace, v.peer.uid, v.peer.pid)
+		s.log.Printf("writer for %s: uid %d, pid %d", printable.Line(a.Workspace), v.peer.uid, v.peer.pid)
 	}
 	sh.users++
 	v.key, v.ws, v.sh, v.write = key, a.Workspace, sh, a.Write
@@ -310,7 +311,7 @@ func (v *Vault) leave() {
 	defer s.mu.Unlock()
 	if v.sh.writer == v {
 		v.sh.writer = nil
-		s.log.Printf("writer for %s left: uid %d, pid %d", v.ws, v.peer.uid, v.peer.pid)
+		s.log.Printf("writer for %s left: uid %d, pid %d", printable.Line(v.ws), v.peer.uid, v.peer.pid)
 	}
 	if v.sh.users--; v.sh.users == 0 {
 		v.sh.st.Close()

@@ -635,3 +635,49 @@ func TestAReaderAskingAboutAnUnknownWorkspaceMakesNoStore(t *testing.T) {
 		t.Fatalf("the reader sees %d records, want 1", n)
 	}
 }
+
+// A workspace name comes from the client, and the log is read on a terminal.
+func TestTheLogHidesNothingTheClientNamed(t *testing.T) {
+	root := t.TempDir()
+	must(t, os.Chmod(root, 0o700))
+	var logged syncBuffer
+	srv, err := NewServer(root, log.New(&logged, "", 0))
+	must(t, err)
+	sd, err := os.MkdirTemp("/tmp", "rv-")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(sd) })
+	l, err := net.Listen("unix", filepath.Join(sd, "s"))
+	must(t, err)
+	go srv.Serve(l)
+	t.Cleanup(func() { l.Close(); srv.Close() })
+	ws := filepath.Join(t.TempDir(), "ws\r\x1b[2K\u202e\u2800\u200b")
+	must(t, os.MkdirAll(ws, 0o755))
+	w, err := Open(filepath.Join(sd, "s"), ws, true)
+	must(t, err)
+	w.Close()
+	time.Sleep(200 * time.Millisecond)
+	out := logged.String()
+	if !strings.Contains(out, "writer for") {
+		t.Fatalf("no writer line in %q", out)
+	}
+	if strings.ContainsAny(out, "\x1b\u202e\u2800\u200b") || strings.Count(out, "\r") > 0 {
+		t.Errorf("the log holds a hidden character: %q", out)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

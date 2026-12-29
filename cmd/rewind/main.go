@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"crypto/hpke"
 
@@ -36,6 +35,7 @@ import (
 	"github.com/Vasant18/rewind/anchor"
 	"github.com/Vasant18/rewind/arkstore"
 	"github.com/Vasant18/rewind/internal/buildinfo"
+	"github.com/Vasant18/rewind/internal/printable"
 	"github.com/Vasant18/rewind/investigate"
 	"github.com/Vasant18/rewind/store"
 	"github.com/Vasant18/rewind/vault"
@@ -358,20 +358,11 @@ func record(st *store.Store, arg string) (store.Record, error) {
 }
 
 // clean keeps text the agent wrote, such as a file name, from moving the
-// cursor or faking a line of output.
-func clean(s string) string { return keep(s, false) }
+// cursor, hiding part of a line or faking a line of output.
+func clean(s string) string { return printable.Line(s) }
 
 // cleanText is clean for file contents, which keep their newlines.
-func cleanText(s string) string { return keep(s, true) }
-
-func keep(s string, newlines bool) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' || (newlines && r == '\n') || !unicode.IsControl(r) {
-			return r
-		}
-		return '?'
-	}, s)
-}
+func cleanText(s string) string { return printable.Text(s) }
 
 func show(dir string, args []string) error {
 	if len(args) != 1 {
@@ -386,7 +377,7 @@ func show(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("record %d: %s at %s\n", r.Seq, r.Kind, r.Time.Local().Format(time.DateTime))
+	fmt.Printf("record %d: %s at %s\n", r.Seq, clean(string(r.Kind)), r.Time.Local().Format(time.DateTime))
 	field := func(name, v string) {
 		if v != "" {
 			fmt.Printf("  %-8s %s\n", name, clean(v))
@@ -503,7 +494,7 @@ func diff(dir string, args []string) error {
 	out, err := cmd.Output()
 	fmt.Print(cleanText(string(out)))
 	if len(out) == 0 {
-		fmt.Printf("%s did not change in record %d\n", p, r.Seq)
+		fmt.Printf("%s did not change in record %d\n", clean(p), r.Seq)
 	}
 	// diff exits 1 when the files differ.
 	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {

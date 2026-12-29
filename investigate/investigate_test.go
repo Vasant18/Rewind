@@ -263,3 +263,10 @@ func TestAHugeFileIsNotReadWhole(t *testing.T) {
 		t.Fatalf("%d bytes back: ...%s", len(out), out[len(out)-120:])
 	}
 }
+
+func TestDataLeavesNothingHiddenForTheModel(t *testing.T) {
+	out := data("journal", "a\x1b[2Kb\u202ec\u2800d\u200be\U000e0041f\u0085g\r", 1<<10)
+	if strings.ContainsAny(out, "\x1b\u202e\u2800\u200b\U000e0041\u0085\r") {
+		t.Errorf("%q holds a hidden character", out)
+	}
+}
